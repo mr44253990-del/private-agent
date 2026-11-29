@@ -61,15 +61,15 @@ subprojects {
 }
 
 // AGP 9 enforces that a library compiles against an SDK at least as
-// new as its dependencies require. screen_brightness_android pins
-// compileSdk 31, but androidx.annotation 1.4.0 needs >= 34. Raise ONLY
-// that module's compileSdk to 36 (Flutter 3.50's compileSdk): a
-// blanket bump breaks other old Kotlin plugins (installed_apps 1.6.0
-// no longer compiles against SDK 36 — its code assumes the pre-34
-// non-null ApplicationInfo). If another module trips the same check,
-// add its name to the list below.
+// new as its dependencies require. These modules pin compileSdk 31,
+// but androidx.annotation 1.4.0 needs >= 34. Raise ONLY their
+// compileSdk to 36 (Flutter 3.50's compileSdk): a blanket bump breaks
+// other old Kotlin plugins (installed_apps 1.6.0 no longer compiles
+// against SDK 36 — its code assumes the pre-34 non-null
+// ApplicationInfo). If another module trips the same check, add its
+// name to the list below.
 subprojects {
-    if (name == "screen_brightness_android") {
+    if (name == "screen_brightness_android" || name == "volume_controller") {
         afterEvaluate {
             extensions.findByType(LibraryExtension::class.java)?.let {
                 it.compileSdk = 36
