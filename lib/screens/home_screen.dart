@@ -15,7 +15,6 @@ import 'settings_screen.dart';
 import 'task_history_screen.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
 import '../main.dart';
-import '../config/feature_flags.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -161,7 +160,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           action,
           aiService: _aiService,
           onProgress: (msg) {
-            developer.log('Task progress: $msg', name: 'PrivateAgent');
+            developer.log('Task progress: $msg', name: 'Rakib Assistant');
             _sendOverlayEvent('OVERLAY_PROGRESS', msg);
             if (mounted) {
               setState(() {
@@ -235,17 +234,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _showTaskProgressOverlay(String message) async {
-    if (!FeatureFlags.floatingOverlayEnabled) return;
     if (!await FlutterOverlayWindow.isPermissionGranted()) return;
 
-    // Never cover PrivateAgent itself. The lifecycle observer will create the
+    // Never cover Rakib Assistant itself. The lifecycle observer will create the
     // overlay after an automated action moves this app to the background.
     if (_appLifecycleState != AppLifecycleState.paused) return;
 
     if (!await FlutterOverlayWindow.isActive()) {
       await FlutterOverlayWindow.showOverlay(
         enableDrag: true,
-        overlayTitle: 'PrivateAgent',
+        overlayTitle: 'Rakib Assistant',
         overlayContent: 'Performing task...',
         flag: OverlayFlag.focusPointer,
         alignment: OverlayAlignment.centerRight,
@@ -264,7 +262,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   void _sendOverlayEvent(String type, String message) {
-    if (!FeatureFlags.floatingOverlayEnabled) return;
     final safeMessage = message.replaceAll('|', ' ');
     unawaited(
       FlutterOverlayWindow.shareData(
@@ -274,7 +271,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _sendOverlayHistorySnapshot() async {
-    if (!FeatureFlags.floatingOverlayEnabled) return;
     final history = base64Encode(
       utf8.encode(
         jsonEncode(_messages.map((message) => message.toJson()).toList()),
@@ -374,7 +370,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   void _startOverlayHistorySync() {
     _overlayHistoryTimer?.cancel();
-    if (!FeatureFlags.floatingOverlayEnabled) return;
     unawaited(_importOverlayChatHistory());
     _overlayHistoryTimer = Timer.periodic(const Duration(milliseconds: 500), (
       _,
@@ -391,7 +386,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _importOverlayChatHistory() async {
-    if (!FeatureFlags.floatingOverlayEnabled) return;
     if (_importingOverlayHistory) return;
     _importingOverlayHistory = true;
     try {
@@ -418,7 +412,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   bool _importingOverlayHistory = false;
 
   Future<void> _updateOverlayState() async {
-    if (!FeatureFlags.floatingOverlayEnabled) return;
     final generation = ++_overlayUpdateGeneration;
     final isBackground = _appLifecycleState == AppLifecycleState.paused;
     final shouldBeActive = isBackground;
@@ -435,7 +428,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (await FlutterOverlayWindow.isActive()) return;
       await FlutterOverlayWindow.showOverlay(
         enableDrag: true,
-        overlayTitle: "PrivateAgent",
+        overlayTitle: "Rakib Assistant",
         overlayContent: _isLoading
             ? "Performing task..."
             : "Floating Assistant",
@@ -742,7 +735,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   size: 26,
                 ),
                 const SizedBox(width: 12),
-                Text('PrivateAgent', style: headerStyle),
+                Text('Rakib Assistant', style: headerStyle),
               ],
             ),
           ),

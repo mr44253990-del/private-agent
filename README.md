@@ -1,6 +1,6 @@
 # PrivateAgent
 
-PrivateAgent is an open-source Android automation agent built with Flutter. It utilizes the DeepSeek API and native Android Accessibility Services to interpret screen layouts and execute multi-step tasks across any installed application via natural language commands.
+Rakib Assistant is an open-source Android automation agent built with Flutter. It utilizes the DeepSeek API and native Android Accessibility Services to interpret screen layouts and execute multi-step tasks across any installed application via natural language commands.
 
 ## Architecture
 
@@ -42,7 +42,7 @@ This app requires an AI brain to operate. You can use it **100% for free** by us
 5. Tap the **"OpenRouter"** quick-select chip under Base URL.
 6. Paste your API Key.
 7. Type `openai/gpt-oss-120b:free` (or any other free model) into the Model field.
-8. Enable the **"PrivateAgent Screen Control"** service in your Android Accessibility Settings.
+8. Enable the **"Rakib Assistant Screen Control"** service in your Android Accessibility Settings.
 
 ### “Restricted setting” when enabling Screen Control
 
@@ -53,7 +53,7 @@ an operating-system safety restriction:
 2. Open the three-dot menu in the top-right corner.
 3. Tap **Allow restricted settings** and confirm.
 4. Return to PrivateAgent and open **Accessibility Settings** again.
-5. Enable **PrivateAgent Screen Control**.
+5. Enable **Rakib Assistant Screen Control**.
 
 PrivateAgent now shows these instructions and provides shortcuts to both App
 Info and Accessibility Settings during onboarding.

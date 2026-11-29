@@ -1,6 +1,6 @@
 import 'package:flutter/services.dart';
 import 'dart:async';
-import 'dart:developer' as developer;
+import 'app_log.dart';
 
 /// Dart bridge to the native AccessibilityService.
 /// Provides screen reading, UI element interaction, and gesture control.
@@ -24,8 +24,7 @@ class ScreenAutomationService {
     try {
       return await _invoke<bool>('ping') ?? false;
     } catch (e) {
-      developer.log('Accessibility channel readiness check failed: $e',
-          name: 'PrivateAgent');
+      AppLog.info('ScreenAutomation', 'Accessibility channel not ready');
       return false;
     }
   }
@@ -69,17 +68,6 @@ class ScreenAutomationService {
     }
   }
 
-  /// Take a screenshot and return it as a Base64 encoded string.
-  /// Note: Requires Android 11 (API 30) or higher.
-  Future<String?> takeScreenshot() async {
-    try {
-      final result = await _channel.invokeMethod<String>('takeScreenshot');
-      return result;
-    } catch (e) {
-      return null;
-    }
-  }
-
   /// Get a simplified text description of the current screen for the LLM
   Future<String> getScreenDescription() async {
     final nodes = await dumpScreen();
@@ -107,6 +95,9 @@ class ScreenAutomationService {
       final isScrollable = node['isScrollable'] == true;
 
       String displayText = text.isNotEmpty ? text : desc;
+      // P0-2 defence-in-depth: native code already redacts password fields;
+      // redact again here in case a dump came from another path.
+      displayText = redactSensitiveText(displayText, node);
       if (displayText.isEmpty && !isClickable && !isEditable && !isScrollable) {
         continue; // Skip empty non-interactive nodes
       }
@@ -167,6 +158,7 @@ class ScreenAutomationService {
       final isScrollable = node['isScrollable'] == true;
 
       String displayText = text.isNotEmpty ? text : desc;
+      displayText = redactSensitiveText(displayText, node);
       final lowerText = displayText.toLowerCase();
       
       // Skip status bar items and internal controls
@@ -232,7 +224,7 @@ class ScreenAutomationService {
     }
 
     final screenString = buffer.toString();
-    developer.log('Screen Dump Extracted:\n$screenString', name: 'ScreenAutomation');
+    AppLog.debug('ScreenAutomation', 'Screen dump extracted', '${nodes.length} nodes');
     return screenString;
   }
 
@@ -347,5 +339,83 @@ class ScreenAutomationService {
     } catch (e) {
       return null;
     }
+  }
+
+  /// Redact text that looks like a password/PIN/OTP field value.
+  /// Native code already replaces password-field text with bullets; this
+  /// is defence-in-depth for dumps arriving from any other path.
+  static String redactSensitiveText(String text, Map<String, dynamic> node) {
+    if (text == '••••••') return text;
+    final className = (node['className'] as String? ?? '').toLowerCase();
+    final viewId = (node['viewId'] as String? ?? '').toLowerCase();
+    final isPasswordLike =
+        className.contains('edittext') &&
+        (viewId.contains('password') ||
+            viewId.contains('pin') ||
+            viewId.contains('otp') ||
+            text.length >= 4 && RegExp(r'^\d{4,8}$').hasMatch(text) && node['isEditable'] == true);
+    if (isPasswordLike) return '••••••';
+    return text;
+  }
+
+  /// Click an element using text + bounds + coordinates, in that order
+  /// (Phase 1 §9.3): (1) exact text at the given coordinates, (2) text
+  /// anywhere, (3) coordinates only with a bounds sanity check.
+  /// Returns which path was used, or null when nothing matched.
+  Future<String?> clickElement({
+    String? text,
+    double? x,
+    double? y,
+    List<int>? bounds,
+  }) async {
+    if (text != null && text.isNotEmpty && x != null && y != null) {
+      final hit = await findNodeAt(x, y);
+      final hitText = (hit?['text'] as String? ?? '').trim();
+      if (hitText.isNotEmpty &&
+          hitText.toLowerCase().contains(text.toLowerCase())) {
+        if (await clickAt(x, y)) return 'text+coords';
+      }
+    }
+    if (text != null && text.isNotEmpty) {
+      if (await clickByText(text)) return 'text';
+    }
+    if (x != null && y != null) {
+      if (x < 0 || y < 0 || x > 10000 || y > 10000) return null;
+      if (await clickAt(x, y)) return 'coords';
+    }
+    return null;
+  }
+
+  /// What node is actually at (x, y)? Used to verify a tap.
+  Future<Map<String, dynamic>?> findNodeAt(double x, double y) async {
+    try {
+      final result = await _channel.invokeMethod<Map>(
+        'findNodeAt',
+        {'x': x, 'y': y},
+      );
+      if (result == null) return null;
+      return Map<String, dynamic>.from(result);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Verify the screen changed after an action: package changed, or the
+  /// target text disappeared / a new expected element appeared.
+  /// Returns true when the change is visible.
+  Future<bool> verifyScreenChanged({
+    required String beforeFingerprint,
+    required String task,
+    String? targetText,
+    String? expectedText,
+  }) async {
+    await Future.delayed(const Duration(milliseconds: 600));
+    final after = await getCompressedScreenDescription(task);
+    if (after != beforeFingerprint) {
+      if (targetText != null && after.contains(targetText)) return false;
+      if (expectedText != null && !after.contains(expectedText)) return false;
+      return true;
+    }
+    return false;
   }
 }

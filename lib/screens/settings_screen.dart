@@ -9,7 +9,6 @@ import '../services/telegram_service.dart';
 import 'task_history_screen.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
-import '../config/feature_flags.dart';
 
 class SettingsScreen extends StatefulWidget {
   final AiService aiService;
@@ -76,9 +75,7 @@ class _SettingsScreenState extends State<SettingsScreen>
     _maxTokensController.addListener(_autoSave);
 
     _checkPermissions();
-    if (FeatureFlags.floatingOverlayEnabled) {
-      _checkOverlayStatus();
-    }
+    _checkOverlayStatus();
   }
 
   Future<void> _checkOverlayStatus() async {
@@ -112,9 +109,7 @@ class _SettingsScreenState extends State<SettingsScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _checkPermissions();
-      if (FeatureFlags.floatingOverlayEnabled) {
-        _checkOverlayStatus();
-      }
+      _checkOverlayStatus();
     }
   }
 
@@ -130,9 +125,7 @@ class _SettingsScreenState extends State<SettingsScreen>
     for (final entry in perms.entries) {
       _permissions[entry.key] = await entry.value.status;
     }
-    final overlayGranted = FeatureFlags.floatingOverlayEnabled
-        ? await FlutterOverlayWindow.isPermissionGranted()
-        : false;
+    final overlayGranted = await FlutterOverlayWindow.isPermissionGranted();
     if (mounted) {
       setState(() {
         _isOverlayPermissionGranted = overlayGranted;
@@ -698,8 +691,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                 },
                 contentPadding: EdgeInsets.zero,
               ),
-              if (FeatureFlags.floatingOverlayEnabled)
-                SwitchListTile(
+              SwitchListTile(
                   title: const Text('Enable Floating Agent Icon'),
                   subtitle: const Text('Assign tasks without opening the app'),
                   value: _floatingIconEnabled,
@@ -726,7 +718,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                       if (await FlutterOverlayWindow.isActive() == false) {
                         await FlutterOverlayWindow.showOverlay(
                           enableDrag: true,
-                          overlayTitle: "PrivateAgent",
+                          overlayTitle: "Rakib Assistant",
                           overlayContent: "Floating Assistant",
                           flag: OverlayFlag.focusPointer,
                           alignment: OverlayAlignment.centerRight,
@@ -825,7 +817,7 @@ class _SettingsScreenState extends State<SettingsScreen>
           // 9. About / Links Card
           _buildSettingsCard(
             icon: Icons.info_outline_rounded,
-            title: 'About PrivateAgent',
+            title: 'About Rakib Assistant',
             subtitle: 'Resources and repository access',
             isDark: isDark,
             children: [
@@ -927,11 +919,10 @@ class _SettingsScreenState extends State<SettingsScreen>
       );
     }).toList();
 
-    if (FeatureFlags.floatingOverlayEnabled) {
-      list.add(
-        ListTile(
-          leading: const Icon(Icons.layers),
-          title: const Text('Display Over Other Apps (Floating Bubble)'),
+    list.add(
+      ListTile(
+        leading: const Icon(Icons.layers),
+        title: const Text('Display Over Other Apps (Floating Bubble)'),
           trailing: _isOverlayPermissionGranted
               ? Icon(
                   Icons.check_circle,
@@ -948,18 +939,17 @@ class _SettingsScreenState extends State<SettingsScreen>
                   },
                   child: const Text('Grant'),
                 ),
-          subtitle: Text(
-            _isOverlayPermissionGranted ? 'Granted' : 'Not granted',
-            style: TextStyle(
-              color: _isOverlayPermissionGranted
-                  ? Theme.of(context).colorScheme.primary
-                  : Colors.orange,
-              fontSize: 12,
-            ),
+        subtitle: Text(
+          _isOverlayPermissionGranted ? 'Granted' : 'Not granted',
+          style: TextStyle(
+            color: _isOverlayPermissionGranted
+                ? Theme.of(context).colorScheme.primary
+                : Colors.orange,
+            fontSize: 12,
           ),
         ),
-      );
-    }
+      ),
+    );
 
     return list;
   }
@@ -1070,7 +1060,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                 const SizedBox(height: 12),
                 if (!isRunning) ...[
                   const Text(
-                    'Tap below to open Accessibility Settings, then find "PrivateAgent Screen Control" and enable it.',
+                    'Tap below to open Accessibility Settings, then find "Rakib Assistant Screen Control" and enable it.',
                     style: TextStyle(fontSize: 13),
                   ),
                   const SizedBox(height: 12),

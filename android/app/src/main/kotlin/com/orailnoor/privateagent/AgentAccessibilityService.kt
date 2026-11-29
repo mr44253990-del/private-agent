@@ -24,8 +24,6 @@ class AgentAccessibilityService : AccessibilityService() {
     companion object {
         var instance: AgentAccessibilityService? = null
             private set
-            
-        var eventListener: ((Map<String, Any>) -> Unit)? = null
 
         fun isRunning(): Boolean = instance != null
     }
@@ -35,44 +33,11 @@ class AgentAccessibilityService : AccessibilityService() {
         instance = this
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event == null) return
-        val listener = eventListener ?: return
-        
-        // Filter out events from our own app so we don't record the Stop Overlay button clicks
-        if (event.packageName?.toString() == "com.orailnoor.privateagent") return
-        
-        when (event.eventType) {
-            AccessibilityEvent.TYPE_VIEW_CLICKED -> {
-                val node = event.source
-                var text = node?.text?.toString() ?: node?.contentDescription?.toString() ?: ""
-                if (text.isEmpty() && event.text.isNotEmpty()) {
-                    text = event.text.joinToString(" ")
-                }
-                
-                val rect = Rect()
-                node?.getBoundsInScreen(rect)
-                val cx = rect.centerX()
-                val cy = rect.centerY()
-                
-                // Only record if we have valid text or valid coordinates
-                if (text.isNotEmpty() || (cx != 0 || cy != 0)) {
-                    val map = mapOf(
-                        "type" to "click",
-                        "text" to text,
-                        "x" to cx,
-                        "y" to cy
-                    )
-                    listener(map)
-                }
-                node?.recycle()
-            }
-            AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
-                val map = mapOf("type" to "scroll")
-                listener(map)
-            }
-        }
-    }
+    // No event forwarding: the old click/scroll listener had no Dart
+    // consumer and was a live tap-text tap in native code (audit K-7).
+    // It was removed in Phase 1; do not re-add it without a consumer
+    // and a privacy review.
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
 
     override fun onInterrupt() {}
 
@@ -116,8 +81,19 @@ class AgentAccessibilityService : AccessibilityService() {
         val rect = Rect()
         node.getBoundsInScreen(rect)
 
-        val text = node.text?.toString() ?: ""
-        val contentDesc = node.contentDescription?.toString() ?: ""
+        // P0-2: never put password/PIN/OTP field content into a screen dump.
+        // Android usually masks password getText(), but contentDescription and
+        // custom views can still expose it — filter here, and again in Dart.
+        val inputType = node.inputType
+        val variation = inputType and android.text.InputType.TYPE_MASK_VARIATION
+        val isPasswordField = node.isPassword ||
+            variation == android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+            variation == android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+            variation == android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        val rawText = node.text?.toString() ?: ""
+        val rawDesc = node.contentDescription?.toString() ?: ""
+        val text = if (isPasswordField) "••••••" else rawText
+        val contentDesc = if (isPasswordField) "" else rawDesc
         val className = node.className?.toString() ?: ""
         val viewId = node.viewIdResourceName ?: ""
 
@@ -167,38 +143,6 @@ class AgentAccessibilityService : AccessibilityService() {
         }
     }
 
-    /** Capture screenshot as Base64 string */
-    @RequiresApi(Build.VERSION_CODES.R)
-    fun takeScreenshot(callback: (String?) -> Unit) {
-        takeScreenshot(
-            Display.DEFAULT_DISPLAY,
-            mainExecutor,
-            object : TakeScreenshotCallback {
-                override fun onSuccess(screenshotResult: ScreenshotResult) {
-                    val hardwareBuffer = screenshotResult.hardwareBuffer
-                    val bitmap = Bitmap.wrapHardwareBuffer(hardwareBuffer, screenshotResult.colorSpace)
-                        ?.copy(Bitmap.Config.ARGB_8888, false)
-                    
-                    hardwareBuffer.close()
-
-                    if (bitmap != null) {
-                        // Compress to lower quality JPEG to save bytes for the API
-                        val byteArrayOutputStream = ByteArrayOutputStream()
-                        bitmap.compress(Bitmap.CompressFormat.JPEG, 60, byteArrayOutputStream)
-                        val byteArray = byteArrayOutputStream.toByteArray()
-                        val base64String = Base64.encodeToString(byteArray, Base64.NO_WRAP)
-                        callback(base64String)
-                    } else {
-                        callback(null)
-                    }
-                }
-
-                override fun onFailure(errorCode: Int) {
-                    callback(null)
-                }
-            }
-        )
-    }
 
     // ─── Actions ─────────────────────────────────────────────────
 
@@ -511,5 +455,43 @@ class AgentAccessibilityService : AccessibilityService() {
         }
 
         return fallbackApplication ?: if (ownApplicationSeen) ownPackageName else null
+    }
+
+    /** Find the deepest node containing (x, y) — used to verify what a tap
+     *  actually hit (text + bounds + coordinates grounding). */
+    fun findNodeAt(x: Int, y: Int): Map<String, Any?>? {
+        val root = rootInActiveWindow ?: return null
+        val found = findDeepestAt(root, x, y)
+        root.recycle()
+        return found
+    }
+
+    private fun findDeepestAt(node: AccessibilityNodeInfo, x: Int, y: Int): Map<String, Any?>? {
+        val rect = Rect()
+        node.getBoundsInScreen(rect)
+        if (!rect.contains(x, y)) return null
+        var best: Map<String, Any?>? = null
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            val hit = findDeepestAt(child, x, y)
+            if (hit != null) best = hit
+            child.recycle()
+        }
+        if (best != null) return best
+        val text = node.text?.toString() ?: ""
+        val desc = node.contentDescription?.toString() ?: ""
+        if (text.isEmpty() && desc.isEmpty() && !node.isClickable) return null
+        return mapOf(
+            "text" to text,
+            "contentDescription" to desc,
+            "className" to (node.className?.toString() ?: ""),
+            "isClickable" to node.isClickable,
+            "bounds" to mapOf(
+                "left" to rect.left,
+                "top" to rect.top,
+                "right" to rect.right,
+                "bottom" to rect.bottom
+            )
+        )
     }
 }

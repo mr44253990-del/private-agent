@@ -7,15 +7,29 @@ class ContactsService {
       return [];
     }
 
+    // K-8: fetch names only for the search, then load properties (phone /
+    // email) for the matches alone — never pull the whole address book
+    // with properties into memory.
     final contacts = await FlutterContacts.getContacts(
-      withProperties: true,
+      withProperties: false,
       withPhoto: false,
     );
 
     final lowerQuery = query.toLowerCase();
-    return contacts.where((c) {
-      return c.displayName.toLowerCase().contains(lowerQuery);
-    }).toList();
+    final matches = contacts
+        .where((c) => c.displayName.toLowerCase().contains(lowerQuery))
+        .take(5)
+        .toList();
+    final detailed = <Contact>[];
+    for (final c in matches) {
+      final full = await FlutterContacts.getContact(
+        c.id,
+        withProperties: true,
+        withPhoto: false,
+      );
+      if (full != null) detailed.add(full);
+    }
+    return detailed;
   }
 
   /// Get phone number for a contact name. Returns the first match.

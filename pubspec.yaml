@@ -1,7 +1,7 @@
 name: private_agent
-description: "AI agent for Android"
+description: "Rakib Assistant — hands-free AI assistant for Android"
 publish_to: "none"
-version: 1.0.2+2021
+version: 1.1.0+2100
 
 environment:
   sdk: ^3.10.3
@@ -13,9 +13,15 @@ dependencies:
   # HTTP & API
   http: ^1.4.0
 
-  # Voice
+  # Voice — hands-free engine (Phase 1): system fallback + offline
+  # Vosk STT / Piper TTS (on-demand models) + cloud providers.
   speech_to_text: ^7.0.0
   flutter_tts: ^4.2.0
+  record: ^7.2.0
+  audioplayers: ^6.4.0
+  connectivity_plus: ^6.1.0
+  vosk_flutter: ^0.3.48
+  flutter_piper_tts: ^0.5.2
 
   # App management
   installed_apps: ^1.5.0
@@ -30,6 +36,7 @@ dependencies:
 
   # Storage
   shared_preferences: ^2.3.0
+  flutter_secure_storage: ^11.2.0
   path_provider: ^2.1.0
 
   # Notifications
@@ -42,6 +49,7 @@ dependencies:
   # Shizuku (optional)
   shizuku_api: ^1.2.2
   share_plus: ^13.2.0
+  image_picker: ^1.2.4
   intl: ^0.20.3
   flutter_overlay_window: ^0.5.0
   flutter_markdown: ^0.7.7+1

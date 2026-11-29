@@ -13,10 +13,9 @@
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
-    <uses-permission
-        android:name="android.permission.SYSTEM_ALERT_WINDOW"
-        tools:node="remove" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
 
     <!-- For speech recognition -->
     <queries>
@@ -45,7 +44,7 @@
     </queries>
 
     <application
-        android:label="PrivateAgent"
+        android:label="Rakib Assistant"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
 
@@ -85,11 +84,18 @@
             android:exported="true"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
+        <!-- Telegram bot polling foreground service (keeps the bot alive
+             when the app is killed; remoteMessaging type, API 34+) -->
+        <service
+            android:name=".TelegramPollService"
+            android:exported="false"
+            android:foregroundServiceType="remoteMessaging" />
+
         <!-- Accessibility Service for screen reading and UI automation -->
         <service
             android:name=".AgentAccessibilityService"
             android:exported="true"
-            android:label="PrivateAgent Screen Control"
+            android:label="Rakib Assistant Screen Control"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />

@@ -3,7 +3,6 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
 import 'dart:developer';
-import 'config/feature_flags.dart';
 import 'screens/home_screen.dart';
 import 'screens/onboarding_screen.dart';
 import 'overlay_main.dart';
@@ -44,18 +43,16 @@ void Function(String task)? onOverlayTask;
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  if (FeatureFlags.floatingOverlayEnabled) {
-    FlutterOverlayWindow.overlayListener.listen((event) {
-      log("Main app received from overlay: $event");
+  FlutterOverlayWindow.overlayListener.listen((event) {
+      log("Main app received overlay event", name: 'RakibAssistant');
       if (event is String && event.trim().isNotEmpty) {
         if (onOverlayTask != null) {
           onOverlayTask!(event.trim());
         } else {
-          log("Warning: overlay task received but no handler registered yet");
+          log("Overlay task received but no handler registered yet", name: 'RakibAssistant');
         }
       }
     });
-  }
 
   final prefs = await SharedPreferences.getInstance();
   final themeStr = prefs.getString('themeMode');
@@ -67,12 +64,12 @@ void main() async {
 
   final onboardingCompleted = prefs.getBool('onboarding_completed') ?? false;
 
-  runApp(PrivateAgentApp(onboardingCompleted: onboardingCompleted));
+  runApp(RakibAssistantApp(onboardingCompleted: onboardingCompleted));
 }
 
-class PrivateAgentApp extends StatelessWidget {
+class RakibAssistantApp extends StatelessWidget {
   final bool onboardingCompleted;
-  const PrivateAgentApp({super.key, required this.onboardingCompleted});
+  const RakibAssistantApp({super.key, required this.onboardingCompleted});
 
   @override
   Widget build(BuildContext context) {
@@ -80,7 +77,7 @@ class PrivateAgentApp extends StatelessWidget {
       valueListenable: themeNotifier,
       builder: (context, ThemeMode currentMode, child) {
         return MaterialApp(
-          title: 'PrivateAgent',
+          title: 'Rakib Assistant',
           debugShowCheckedModeBanner: false,
           themeMode: currentMode,
           theme: ThemeData(

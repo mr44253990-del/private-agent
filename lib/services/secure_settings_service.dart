@@ -1,0 +1,58 @@
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// Secure storage for secrets (API keys, bot tokens).
+///
+/// Phase 1 / P1-1: secrets used to live in plaintext SharedPreferences.
+/// They now live in Android EncryptedSharedPreferences via
+/// flutter_secure_storage. On first run after upgrade, any legacy plaintext
+/// value is migrated into secure storage and the old key is deleted.
+class SecureSettingsService {
+  static const _storage = FlutterSecureStorage(
+    aOptions: AndroidOptions(encryptedSharedPreferences: true),
+  );
+
+  static const String apiKeyKey = 'api_key';
+  static const String telegramBotTokenKey = 'telegram_bot_token';
+  static const String groqApiKeyKey = 'groq_api_key';
+  static const String deepgramApiKeyKey = 'deepgram_api_key';
+  static const String assemblyAiApiKeyKey = 'assemblyai_api_key';
+  static const String elevenLabsApiKeyKey = 'elevenlabs_api_key';
+  static const String cartesiaApiKeyKey = 'cartesia_api_key';
+
+  /// All keys that must never be stored in plaintext SharedPreferences.
+  static const List<String> secretKeys = [
+    apiKeyKey,
+    telegramBotTokenKey,
+    groqApiKeyKey,
+    deepgramApiKeyKey,
+    assemblyAiApiKeyKey,
+    elevenLabsApiKeyKey,
+    cartesiaApiKeyKey,
+  ];
+
+  static Future<String?> read(String key) => _storage.read(key: key);
+
+  static Future<void> write(String key, String value) =>
+      _storage.write(key: key, value: value);
+
+  static Future<void> delete(String key) => _storage.delete(key: key);
+
+  /// Migrate legacy plaintext secrets out of SharedPreferences once.
+  /// Returns the number of keys migrated.
+  static Future<int> migrateLegacySecrets() async {
+    final prefs = await SharedPreferences.getInstance();
+    var migrated = 0;
+    for (final key in secretKeys) {
+      final legacy = prefs.getString(key);
+      if (legacy == null || legacy.isEmpty) continue;
+      final existing = await _storage.read(key: key);
+      if (existing == null || existing.isEmpty) {
+        await _storage.write(key: key, value: legacy);
+      }
+      await prefs.remove(key);
+      migrated++;
+    }
+    return migrated;
+  }
+}

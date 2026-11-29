@@ -1,8 +1,9 @@
 import 'dart:convert';
-import 'dart:developer' as developer;
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/agent_action.dart';
+import 'app_log.dart';
+import 'secure_settings_service.dart';
 
 class AiResponse {
   final String content;
@@ -18,7 +19,7 @@ class AiService {
 
   /// Free, general-purpose chat endpoints verified in NVIDIA's NIM catalog.
   /// The live /models response is intersected with this list so unavailable or
-  /// non-chat models never appear in PrivateAgent's NVIDIA model picker.
+  /// non-chat models never appear in Rakib Assistant's NVIDIA model picker.
   static const List<String> nvidiaFreeChatModels = [
     'z-ai/glm-5.2',
     'nvidia/nemotron-3-nano-30b-a3b',
@@ -60,7 +61,7 @@ class AiService {
   final List<Map<String, String>> _conversationHistory = [];
 
   static const String _systemPrompt = '''
-You are PrivateAgent, a helpful AI assistant that controls an Android phone. You can perform device actions and also have normal conversations.
+You are Rakib Assistant, a helpful AI assistant that controls an Android phone. You can perform device actions and also have normal conversations.
 
 When the user wants to perform a device action, you MUST respond with ONLY a JSON object (no markdown, no code fences, no extra text) in this exact format:
 {"action": "action_name", "params": {"key": "value"}, "response": "What you say to the user"}
@@ -100,14 +101,19 @@ For normal conversation (questions, chat, info requests), just respond with plai
 ''';
 
   static const String _chatSystemPrompt = '''
-You are PrivateAgent, a helpful conversational AI assistant. 
+You are Rakib Assistant, a helpful conversational AI assistant. 
 Provide direct, natural, and friendly text responses. You cannot perform device actions or run tools. 
 Answer questions, explain concepts, brainstorm, write emails/messages, and chat with the user in plain text or markdown format.
 ''';
 
   Future<void> init() async {
+    // P1-1: secrets live in EncryptedSharedPreferences now; migrate any
+    // legacy plaintext value once, then read from secure storage.
+    await SecureSettingsService.migrateLegacySecrets();
+    _apiKey = await SecureSettingsService.read(
+      SecureSettingsService.apiKeyKey,
+    );
     final prefs = await SharedPreferences.getInstance();
-    _apiKey = prefs.getString('api_key');
     _baseUrl = prefs.getString('api_base_url') ?? _defaultBaseUrl;
     _model = prefs.getString('api_model') ?? _defaultModel;
     _maxSteps = prefs.getInt('api_max_steps') ?? 15;
@@ -132,7 +138,10 @@ Answer questions, explain concepts, brainstorm, write emails/messages, and chat 
     }
 
     _apiKey = cleanApiKey;
-    await prefs.setString('api_key', cleanApiKey);
+    await SecureSettingsService.write(
+      SecureSettingsService.apiKeyKey,
+      cleanApiKey,
+    );
 
     if (baseUrl != null && baseUrl.isNotEmpty) {
       _baseUrl = baseUrl;
@@ -247,10 +256,7 @@ Answer questions, explain concepts, brainstorm, write emails/messages, and chat 
         'max_tokens': _effectiveMaxTokens,
       });
 
-      developer.log(
-        'API Request: $requestUrl\n$requestBody',
-        name: 'AiService',
-      );
+      AppLog.debug('AiService', 'API request', Uri.parse(requestUrl).host);
 
       final response = await http
           .post(
@@ -259,15 +265,16 @@ Answer questions, explain concepts, brainstorm, write emails/messages, and chat 
               'Content-Type': 'application/json',
               'Authorization': 'Bearer $_apiKey',
               'HTTP-Referer': 'https://github.com/orailnoor/private-agent',
-              'X-Title': 'PrivateAgent',
+              'X-Title': 'Rakib Assistant',
             },
             body: requestBody,
           )
           .timeout(const Duration(minutes: 30));
 
-      developer.log(
-        'API Response [${response.statusCode}]: ${response.body}',
-        name: 'AiService',
+      AppLog.debug(
+        'AiService',
+        'API response',
+        '${Uri.parse(requestUrl).host} status=${response.statusCode}',
       );
 
       if (response.statusCode != 200) {
@@ -358,7 +365,7 @@ Answer questions, explain concepts, brainstorm, write emails/messages, and chat 
         'Content-Type': 'application/json',
         'Authorization': 'Bearer $_apiKey',
         'HTTP-Referer': 'https://github.com/orailnoor/private-agent',
-        'X-Title': 'PrivateAgent',
+        'X-Title': 'Rakib Assistant',
       });
 
       request.body = jsonEncode({
@@ -501,7 +508,7 @@ Answer questions, explain concepts, brainstorm, write emails/messages, and chat 
                 'Content-Type': 'application/json',
                 'Authorization': 'Bearer $_apiKey',
                 'HTTP-Referer': 'https://github.com/orailnoor/private-agent',
-                'X-Title': 'PrivateAgent',
+                'X-Title': 'Rakib Assistant',
               },
               body: jsonEncode({
                 'model': _model,
@@ -558,9 +565,9 @@ Answer questions, explain concepts, brainstorm, write emails/messages, and chat 
           throw Exception('Network error after $maxRetries retries: $e');
         }
         int delaySeconds = 3 * currentTry;
-        developer.log(
-          'API call failed ($e), retrying $currentTry/$maxRetries in $delaySeconds seconds...',
-          name: 'PrivateAgent',
+        AppLog.info(
+          'AiService',
+          'API call failed, retrying $currentTry/$maxRetries in ${delaySeconds}s',
         );
         await Future.delayed(Duration(seconds: delaySeconds));
       }

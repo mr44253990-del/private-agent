@@ -3,7 +3,6 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
 import 'dart:ui';
-import '../config/feature_flags.dart';
 import '../services/ai_service.dart';
 import '../services/screen_automation_service.dart';
 import 'home_screen.dart';
@@ -88,9 +87,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
     final contactsStatus = await Permission.contacts.status;
     final phoneStatus = await Permission.phone.status;
     final smsStatus = await Permission.sms.status;
-    final overlayGranted = FeatureFlags.floatingOverlayEnabled
-        ? await FlutterOverlayWindow.isPermissionGranted()
-        : false;
+    final overlayGranted = await FlutterOverlayWindow.isPermissionGranted();
 
     if (mounted) {
       setState(() {
@@ -119,7 +116,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
         content: const Text(
           'If Android shows “Restricted setting”, open App Info first, tap the '
           'three-dot menu, and choose “Allow restricted settings”. Then return '
-          'and open Accessibility Settings to enable PrivateAgent Screen Control.',
+          'and open Accessibility Settings to enable Rakib Assistant Screen Control.',
         ),
         actions: [
           TextButton(
@@ -142,7 +139,6 @@ class _OnboardingScreenState extends State<OnboardingScreen>
   }
 
   Future<void> _requestOverlayPermission() async {
-    if (!FeatureFlags.floatingOverlayEnabled) return;
     bool granted = await FlutterOverlayWindow.isPermissionGranted();
     if (!granted) {
       await FlutterOverlayWindow.requestPermission();
@@ -228,7 +224,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: const Text(
-                'Configuration validated! Launching PrivateAgent...',
+                'Configuration validated! Launching Rakib Assistant...',
               ),
               backgroundColor: Colors.indigoAccent,
               behavior: SnackBarBehavior.floating,
@@ -393,11 +389,9 @@ class _OnboardingScreenState extends State<OnboardingScreen>
     }
   }
 
-  bool get _canProceedToModel {
-    return _isAccessibilityGranted &&
-        _isMicrophoneGranted &&
-        (!FeatureFlags.floatingOverlayEnabled || _isOverlayGranted);
-  }
+  // Accessibility is the only hard requirement. Microphone and overlay
+  // are optional — the user can grant them later from Settings.
+  bool get _canProceedToModel => _isAccessibilityGranted;
 
   @override
   Widget build(BuildContext context) {
@@ -631,7 +625,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
           const Spacer(flex: 2),
           // Clean Title
           Text(
-            'PrivateAgent',
+            'Rakib Assistant',
             style: TextStyle(
               fontSize: 38,
               fontWeight: FontWeight.w900,
@@ -641,7 +635,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
           ),
           const SizedBox(height: 16),
           Text(
-            'Your local, secure, and smart mobile companion. PrivateAgent can navigate apps, perform operations, and speak with you.',
+            'Your local, secure, and smart mobile companion. Rakib Assistant can navigate apps, perform operations, and speak with you.',
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 15,
@@ -825,22 +819,20 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                   () => _requestPermission(Permission.microphone),
                   isDark,
                 ),
-                if (FeatureFlags.floatingOverlayEnabled) ...[
-                  const SizedBox(height: 12),
-                  _buildPermissionCard(
+                const SizedBox(height: 12),
+                _buildPermissionCard(
                     'Display Over Other Apps (Floating Bubble)',
-                    'Allows PrivateAgent to show a floating overlay bubble when backgrounded or executing a task so you can monitor progress and execute actions.',
+                    'Allows Rakib Assistant to show a floating overlay bubble when backgrounded or executing a task so you can monitor progress and execute actions.',
                     Icons.layers_rounded,
                     _isOverlayGranted,
                     _requestOverlayPermission,
                     isDark,
                   ),
-                ],
                 const SizedBox(height: 20),
                 _buildSectionHeader('OPTIONAL', isDark),
                 _buildPermissionCard(
                   'Notifications',
-                  'Allows PrivateAgent to show ongoing tasks, alerts, and execution updates in your notification tray.',
+                  'Allows Rakib Assistant to show ongoing tasks, alerts, and execution updates in your notification tray.',
                   Icons.notifications_rounded,
                   _isNotificationsGranted,
                   () => _requestPermission(Permission.notification),

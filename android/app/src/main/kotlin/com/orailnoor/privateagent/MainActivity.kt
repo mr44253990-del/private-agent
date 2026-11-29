@@ -5,7 +5,6 @@ import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
-import io.flutter.plugin.common.EventChannel
 import android.graphics.PixelFormat
 import android.graphics.Color
 import android.view.Gravity
@@ -16,45 +15,43 @@ import android.net.Uri
 
 class MainActivity : FlutterActivity() {
     private val CHANNEL = "com.privateagent/accessibility"
-    private val EVENT_CHANNEL = "com.privateagent/accessibility_events"
-    private var eventSink: EventChannel.EventSink? = null
     private var overlayView: View? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
-        EventChannel(flutterEngine.dartExecutor.binaryMessenger, EVENT_CHANNEL).setStreamHandler(
-            object : EventChannel.StreamHandler {
-                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
-                    eventSink = events
-                    AgentAccessibilityService.eventListener = { eventMap ->
-                        runOnUiThread {
-                            eventSink?.success(eventMap)
-                        }
-                    }
-                }
-
-                override fun onCancel(arguments: Any?) {
-                    eventSink = null
-                    AgentAccessibilityService.eventListener = null
-                }
-            }
-        )
-
         registerAccessibilityChannel(flutterEngine, this)
+        registerTelegramChannel(flutterEngine, this)
     }
 
     companion object {
+        fun registerTelegramChannel(flutterEngine: FlutterEngine, context: android.content.Context) {
+            MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.privateagent/telegram")
+                .setMethodCallHandler { call, result ->
+                    when (call.method) {
+                        "startTelegramForeground" -> {
+                            TelegramPollService.start(context)
+                            result.success(true)
+                        }
+                        "stopTelegramForeground" -> {
+                            TelegramPollService.stop(context)
+                            result.success(true)
+                        }
+                        else -> result.notImplemented()
+                    }
+                }
+        }
+
         fun registerAccessibilityChannel(flutterEngine: FlutterEngine, context: android.content.Context) {
             MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.privateagent/accessibility")
                 .setMethodCallHandler { call, result ->
-                    android.util.Log.d("PrivateAgentKotlin", "Received method call: ${call.method}")
+                    android.util.Log.d("RakibAssistantKotlin", "Received method call: ${call.method}")
                     when (call.method) {
                         "ping" -> result.success(true)
 
                         "logToNative" -> {
                             val msg = call.argument<String>("message") ?: ""
-                            android.util.Log.d("PrivateAgentDart", msg)
+                            android.util.Log.d("RakibAssistantDart", msg)
                             result.success(true)
                         }
 
@@ -99,22 +96,15 @@ class MainActivity : FlutterActivity() {
                             }
                         }
 
-                        "takeScreenshot" -> {
+
+                        "findNodeAt" -> {
+                            val x = call.argument<Double>("x")?.toInt() ?: 0
+                            val y = call.argument<Double>("y")?.toInt() ?: 0
                             val service = AgentAccessibilityService.instance
                             if (service == null) {
                                 result.error("SERVICE_NOT_RUNNING", "Accessibility service is not running", null)
                             } else {
-                                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                                    service.takeScreenshot { base64 ->
-                                        if (base64 != null) {
-                                            result.success(base64)
-                                        } else {
-                                            result.error("SCREENSHOT_FAILED", "Failed to capture screenshot", null)
-                                        }
-                                    }
-                                } else {
-                                    result.error("UNSUPPORTED_VERSION", "Screenshot requires Android 11 (API 30) or higher", null)
-                                }
+                                result.success(service.findNodeAt(x, y))
                             }
                         }
 
@@ -238,12 +228,12 @@ class BackgroundEngineReceiver : android.content.BroadcastReceiver() {
             .getInstance()
             .get("myCachedEngine")
         if (engine == null) {
-            android.util.Log.e("PrivateAgent", "Background engine myCachedEngine was not found")
+            android.util.Log.e("RakibAssistant", "Background engine myCachedEngine was not found (overlay plugin has not attached yet)")
             return
         }
 
         android.util.Log.d(
-            "PrivateAgent",
+            "RakibAssistant",
             "Registering accessibility channel on myCachedEngine " +
                 "(engine=${System.identityHashCode(engine)}, " +
                 "dartExecuting=${engine.dartExecutor.isExecutingDart})"

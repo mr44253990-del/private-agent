@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:developer' as developer;
 import 'ai_service.dart';
+import 'app_log.dart';
+import 'parallel_runner.dart';
+import 'task_planner.dart';
+import '../models/task_plan.dart';
 import 'screen_automation_service.dart';
 import 'app_launcher_service.dart';
 import 'notification_service.dart';
@@ -9,12 +12,19 @@ import 'task_history_logger.dart';
 import 'shizuku_service.dart';
 import 'skill_memory_service.dart';
 import 'recovery_engine.dart';
+import 'alarm_service.dart';
+import 'system_control_service.dart';
 import '../models/saved_skill.dart';
 
 /// Executes multi-step UI automation tasks using LLM-guided screen reading.
 ///
 /// Flow: User gives high-level goal → LLM reads screen → decides next action →
 /// executes → reads screen again → repeats until goal is complete.
+/// Multi-step "circuit" recipe every task follows (Phase 1 §9.3):
+/// decompose -> verify preconditions (accessibility on, target app
+/// installed) -> per step: act -> wait -> re-read -> verify -> record
+/// blackboard -> on failure: recover -> retry once differently -> re-plan
+/// once -> stop honestly. No task may skip the verify step.
 class TaskExecutor {
   final AiService _aiService;
   final ScreenAutomationService _screenService;
@@ -23,9 +33,21 @@ class TaskExecutor {
   final NotificationService _notificationService = NotificationService();
   final SkillMemoryService _skillMemory = SkillMemoryService();
   final RecoveryEngine _recoveryEngine = RecoveryEngine();
+  final SystemControlService _systemControl = SystemControlService();
+  final AlarmService _alarm = AlarmService();
+  late final TaskPlanner _planner = TaskPlanner(_aiService);
 
   /// Callback to report progress messages to the UI
   final void Function(String message)? onProgress;
+
+  /// Live plan shown in Home / overlay mini-panel (null until planned).
+  final void Function(TaskPlan plan)? onPlanUpdate;
+
+  /// The plan of the currently running task, if any.
+  TaskPlan? currentPlan;
+
+  /// Honest outcome of the last finished task (null while running).
+  TaskOutcome? lastOutcome;
 
   /// Set to true to cancel the running task
   bool _cancelled = false;
@@ -37,6 +59,7 @@ class TaskExecutor {
     required AppLauncherService appLauncher,
     required ShizukuService shizukuService,
     this.onProgress,
+    this.onPlanUpdate,
   }) : _aiService = aiService,
        _screenService = screenService,
        _appLauncher = appLauncher,
@@ -64,6 +87,7 @@ Respond with ONLY a JSON object (no markdown, no code fences):
 
 Available actions:
 - click_text: {"text": "exact text to click"} - Click an element by its visible text
+- click_element: {"text": "exact text", "x": 540, "y": 960, "bounds": [l,t,r,b]} - Click using text + bounds + coordinates together (preferred for taps: the executor verifies the element at those coordinates matches the text)
 - click_at: {"x": 540, "y": 960} - Click at screen coordinates (use bounds from screen dump)
 - type_text: {"text": "hello", "field_hint": "optional hint"} - Type into the focused/first edit field
 - press_enter: {} - Press the Enter/Search key on the keyboard to submit a search/form
@@ -85,7 +109,8 @@ Rules:
 - Set is_complete=true ONLY when the task is fully done.
 - If you need to find something by scrolling, scroll and then check the screen again.
 - If you need to open an app (like Wikipedia, Spotify, etc.) and you cannot find it after a couple of scrolls, ASSUME it is not installed. Immediately open Chrome or Google to search for the info on the web instead.
-- If stuck after 3 attempts, set is_complete=true and explain in reasoning.
+- NEVER claim the task is done when it is not: set is_complete=true ONLY when you can see on screen that the goal is achieved. If stuck, set is_complete=false and explain in reasoning what is blocking you.
+- For clicks, ALWAYS return click_element with text, x, y and bounds from the dump.
 - Keep reasoning very brief (1 sentence)
 ''';
 
@@ -111,7 +136,7 @@ Rules:
   /// Execute a multi-step task with LLM guidance
   Future<String> executeTask(String userGoal) async {
     await ScreenAutomationService.logToNative(
-      "[TaskExecutor] executeTask() CALLED with goal: $userGoal",
+      "[TaskExecutor] executeTask() CALLED",
     );
     _cancelled = false;
 
@@ -126,7 +151,7 @@ Rules:
       await ScreenAutomationService.logToNative(
         "[TaskExecutor] Accessibility service not running, returning early.",
       );
-      return 'Accessibility service is not enabled. Go to Settings \u2192 Accessibility \u2192 PrivateAgent Screen Control and enable it.';
+      return 'Accessibility service is not enabled. Go to Settings \u2192 Accessibility \u2192 Rakib Assistant Screen Control and enable it.';
     }
 
     final results = <String>[];
@@ -162,8 +187,73 @@ Rules:
       }
     }
 
-    // Smart pre-launch shortcuts: execute common sequences without LLM
+    // Build the plan (Phase 1 §9.1): skill memory is the plan source when
+    // a reliable skill matched, the navigation shortcut when one matched,
+    // otherwise the LLM decomposes the goal into 2-8 verified steps.
     final shortcut = _getNavigationShortcut(userGoal);
+    if (savedSkill != null && savedSkill.isReliable) {
+      currentPlan = TaskPlan(
+        goal: userGoal,
+        steps: savedSkill.steps
+            .map(
+              (s) => PlanStep(
+                id: s.action,
+                description: '${s.action} ${s.params}',
+                actionHint: s.action,
+                verification: 'Step visibly applied on screen.',
+              ),
+            )
+            .toList(),
+      );
+    } else if (shortcut != null && shortcut.isNotEmpty) {
+      currentPlan = TaskPlan(
+        goal: userGoal,
+        steps: shortcut
+            .map(
+              (s) => PlanStep(
+                id: s.action,
+                description: '${s.action} ${s.params}',
+                actionHint: s.action,
+                verification: 'Step visibly applied on screen.',
+              ),
+            )
+            .toList(),
+      );
+    } else {
+      currentPlan = await _planner.plan(userGoal);
+    }
+    onPlanUpdate?.call(currentPlan!);
+    _report('Plan: ${currentPlan!.steps.length} step(s)');
+    for (final s in currentPlan!.steps) {
+      results.add('Plan step: ${s.description}');
+    }
+
+    // Parallel independent device actions (Phase 1 §9.2): only steps the
+    // planner marked independent AND that never touch the screen run
+    // concurrently (max 5). Screen actions stay strictly serial.
+    final independentSteps =
+        currentPlan!.steps.where((s) => s.independent).toList();
+    if (independentSteps.isNotEmpty) {
+      final parallelResults = await ParallelRunner.runCollect<String>(
+        independentSteps.map((s) => () => _runIndependentDeviceStep(s)).toList(),
+      );
+      for (var i = 0; i < independentSteps.length; i++) {
+        final step = independentSteps[i];
+        final r = parallelResults[i];
+        if (r.succeeded) {
+          step.status = PlanStepStatus.done;
+          step.result = r.value;
+          currentPlan!.blackboard['independent:${step.id}'] = r.value;
+          results.add('Parallel step done: ${step.description}');
+        } else {
+          step.status = PlanStepStatus.failed;
+          step.result = 'Failed: ${r.error}';
+          results.add('Parallel step failed: ${step.description}');
+        }
+      }
+      onPlanUpdate?.call(currentPlan!);
+    }
+
     String lastAction = '';
     int sameActionCount = 0;
     int consecutiveFailures = 0;
@@ -197,7 +287,7 @@ Rules:
         }
       }
     } else {
-      // If no shortcut is used, and we are currently inside the PrivateAgent app,
+      // If no shortcut is used, and we are currently inside the Rakib Assistant app,
       // press Home so the AI doesn't see its own chat bubbles and get confused by the task text.
       final currentPkg = await _screenService.getCurrentPackage();
       if (currentPkg == 'com.orailnoor.privateagent') {
@@ -245,9 +335,10 @@ Rules:
       final screenContent = _aiService.useScreenCompression
           ? await _screenService.getCompressedScreenDescription(userGoal)
           : await _screenService.getScreenDescription();
-      developer.log(
-        '=== SCREEN DUMP (Step ${step + 1}) ===\n$screenContent',
-        name: 'PrivateAgent',
+      AppLog.debug(
+        'TaskExecutor',
+        'Screen read for step ${step + 1}',
+        '${screenContent.length} chars',
       );
 
       // Determine previous result string
@@ -270,7 +361,7 @@ CURRENT SCREEN TEXT DUMP:
 $screenContent$prevResultStr$failureHint
 Step ${step + 1}/${_aiService.maxSteps}. Look at the text dump and coordinates. What is the next action?''';
 
-      developer.log('=== AI PROMPT ===\n$prompt', name: 'PrivateAgent');
+      AppLog.debug('TaskExecutor', 'Step prompt built', 'step ${step + 1}');
 
       // 3. Get AI response — races against cancel signal so Stop works immediately
       String response;
@@ -306,10 +397,7 @@ Step ${step + 1}/${_aiService.maxSteps}. Look at the text dump and coordinates. 
         response = aiResponse.content;
         totalTokens += aiResponse.totalTokens;
 
-        developer.log(
-          '=== RAW AI RESPONSE ===\n$response',
-          name: 'PrivateAgent',
-        );
+        AppLog.debug('TaskExecutor', 'AI step response received', 'step ${step + 1}');
       } catch (e) {
         if (_cancelled) {
           results.add('Task cancelled by user.');
@@ -377,10 +465,7 @@ Step ${step + 1}/${_aiService.maxSteps}. Look at the text dump and coordinates. 
         parsedJsonStr = jsonStr;
       } catch (firstError) {
         // First attempt failed — retry once
-        developer.log(
-          '=== JSON PARSE FAILED, RETRYING ===\nError: $firstError\nRaw: $response',
-          name: 'PrivateAgent',
-        );
+        AppLog.info('TaskExecutor', 'JSON parse failed, retrying step');
         _report('Retrying step ${step + 1}...\n(Failed to parse: $firstError)');
         // Wait 2 seconds before retrying to prevent rate-limit spam
         await Future.delayed(const Duration(seconds: 2));
@@ -390,10 +475,7 @@ Step ${step + 1}/${_aiService.maxSteps}. Look at the text dump and coordinates. 
             prompt,
           );
           totalTokens += retryResponse.totalTokens;
-          developer.log(
-            '=== RETRY AI RESPONSE ===\n${retryResponse.content}',
-            name: 'PrivateAgent',
-          );
+          AppLog.debug('TaskExecutor', 'Retry AI response received');
 
           String jsonStr = _extractJson(retryResponse.content);
           actionJson = jsonDecode(jsonStr) as Map<String, dynamic>;
@@ -426,10 +508,7 @@ Step ${step + 1}/${_aiService.maxSteps}. Look at the text dump and coordinates. 
       final reasoning = actionJson['reasoning'] as String? ?? '';
       final isComplete = actionJson['is_complete'] == true;
 
-      developer.log(
-        '=== PARSED ACTION ===\nAction: $action\nParams: $params\nReasoning: $reasoning\nIs Complete: $isComplete',
-        name: 'PrivateAgent',
-      );
+      AppLog.debug('TaskExecutor', 'Parsed step action', action);
 
       _report('Step ${step + 1}: $reasoning');
 
@@ -452,6 +531,9 @@ Step ${step + 1}/${_aiService.maxSteps}. Look at the text dump and coordinates. 
       // 5. Execute the action
       bool success = false;
       String actionResult = '';
+      // Verification flag for this step (set after the switch; the 'done'
+      // case reads it, so it must be declared before the switch).
+      var lastStepVerified = true;
 
       switch (action) {
         case 'click_text':
@@ -467,6 +549,26 @@ Step ${step + 1}/${_aiService.maxSteps}. Look at the text dump and coordinates. 
           final y = (params['y'] as num?)?.toDouble() ?? 0;
           success = await _screenService.clickAt(x, y);
           actionResult = success ? 'Clicked at ($x, $y)' : 'Click failed';
+          break;
+
+        case 'click_element':
+          final text = params['text'] as String? ?? '';
+          final x = (params['x'] as num?)?.toDouble();
+          final y = (params['y'] as num?)?.toDouble();
+          final boundsRaw = params['bounds'] as List?;
+          final bounds = boundsRaw
+              ?.map((e) => (e as num).toInt())
+              .toList();
+          final used = await _screenService.clickElement(
+            text: text,
+            x: x,
+            y: y,
+            bounds: bounds,
+          );
+          success = used != null;
+          actionResult = success
+              ? 'Clicked "$text" via $used'
+              : 'Could not find "$text" to click';
           break;
 
         case 'type_text':
@@ -524,6 +626,14 @@ Step ${step + 1}/${_aiService.maxSteps}. Look at the text dump and coordinates. 
           break;
 
         case 'done':
+          if (!lastStepVerified) {
+            results.add('Model said done but the last step was not verified.');
+            _report('Not done yet — the last step did not verify. Continuing.');
+            // Fall through to the normal loop continuation instead of
+            // returning success.
+            consecutiveFailures++;
+            continue;
+          }
           results.add('Task complete: $reasoning');
           _report('Task complete: $reasoning');
           await _notificationService.showTaskCompleteNotification(
@@ -537,10 +647,36 @@ Step ${step + 1}/${_aiService.maxSteps}. Look at the text dump and coordinates. 
           actionResult = 'Unknown action: $action';
       }
 
-      developer.log(
-        '=== NATIVE EXECUTION RESULT ===\n$actionResult',
-        name: 'PrivateAgent',
-      );
+      // Verify after every tap/type (Phase 1 §9.3): re-read the screen and
+      // check it actually changed. A tap that changes nothing counts as a
+      // failed step, never as silent progress.
+      lastStepVerified = true;
+      if (success &&
+          (action == 'click_text' ||
+              action == 'click_at' ||
+              action == 'click_element' ||
+              action == 'type_text')) {
+        final targetText = action == 'type_text'
+            ? null
+            : (params['text'] as String?);
+        final expectedText = action == 'type_text'
+            ? (params['text'] as String?)
+            : null;
+        lastStepVerified = await _screenService.verifyScreenChanged(
+          beforeFingerprint: screenContent,
+          task: userGoal,
+          targetText: targetText,
+          expectedText: expectedText,
+        );
+        if (!lastStepVerified) {
+          success = false;
+          actionResult =
+              '$actionResult — but the screen did not change, so the tap may have missed.';
+          _report('Verification failed for step ${step + 1} — retrying differently.');
+        }
+      }
+      _markPlanStep(step, success, actionResult);
+      AppLog.debug('TaskExecutor', 'Step executed', action);
 
       // Track consecutive failures to detect stuck loops
       if (!success) {
@@ -610,7 +746,22 @@ Step ${step + 1}/${_aiService.maxSteps}. Look at the text dump and coordinates. 
         await _screenService.showToast('Working... (Step ${step + 1})');
       }
 
-      if (isComplete) {
+      if (isComplete && !lastStepVerified) {
+        results.add(
+          'Model said the task is complete, but the last step did not verify — continuing.',
+        );
+        _report('Completion not verified — continuing.');
+      }
+
+      if (isComplete && lastStepVerified) {
+        lastOutcome = TaskOutcome(
+          completed: true,
+          doneSteps: executedSteps.map((s) => s.action).toList(),
+          failedSteps: const [],
+          summary: reasoning.trim().isEmpty
+              ? 'Done: $userGoal'
+              : reasoning.trim(),
+        );
         results.add('Task complete.');
         _report('Task complete.');
         await _notificationService.showTaskCompleteNotification(
@@ -653,7 +804,58 @@ Step ${step + 1}/${_aiService.maxSteps}. Look at the text dump and coordinates. 
     await _screenService.showToast('Reached maximum steps.');
     await Future.delayed(const Duration(seconds: 4));
 
-    return 'I could not complete the task within the allowed steps.';
+    lastOutcome = TaskOutcome(
+      completed: false,
+      doneSteps: executedSteps.map((s) => s.action).toList(),
+      failedSteps: currentPlan != null
+          ? currentPlan!.steps
+                .where((s) => s.status != PlanStepStatus.done)
+                .map((s) => s.description)
+                .toList()
+          : const ['(plan unknown)'],
+      summary:
+          'I reached the maximum steps for "$userGoal" without finishing. '
+          'What is done: ${executedSteps.length} step(s). '
+          'What is not done: the remaining plan steps.',
+    );
+    return 'I could not complete "$userGoal" within the allowed steps. '
+        'I finished ${executedSteps.length} step(s) but the goal is not done.';
+  }
+
+  /// Mark the plan step for this loop iteration (best-effort mapping:
+  /// loop steps run in plan order).
+  void _markPlanStep(int loopStep, bool success, String result) {
+    final plan = currentPlan;
+    if (plan == null || plan.steps.isEmpty) return;
+    final idx = loopStep.clamp(0, plan.steps.length - 1);
+    final step = plan.steps[idx];
+    step.status = success ? PlanStepStatus.done : PlanStepStatus.failed;
+    step.result = result;
+    plan.blackboard['last_action'] = result;
+    onPlanUpdate?.call(plan);
+  }
+
+  /// Runs one independent device action (no screen use). Returns a short
+  /// result string. Parses the planner's actionHint, e.g. "set_volume 50",
+  /// "set_brightness 40", "set_alarm 7:30".
+  Future<String> _runIndependentDeviceStep(PlanStep step) async {
+    final hint = step.actionHint.toLowerCase();
+    final volumeMatch = RegExp(r'set_volume\s+(\d+)').firstMatch(hint);
+    if (volumeMatch != null) {
+      return _systemControl.setVolume(int.parse(volumeMatch.group(1)!));
+    }
+    final brightMatch = RegExp(r'set_brightness\s+(\d+)').firstMatch(hint);
+    if (brightMatch != null) {
+      return _systemControl.setBrightness(int.parse(brightMatch.group(1)!));
+    }
+    final alarmMatch = RegExp(r'set_alarm\s+(\d{1,2}):(\d{2})').firstMatch(hint);
+    if (alarmMatch != null) {
+      return _alarm.setAlarm(
+        hour: int.parse(alarmMatch.group(1)!),
+        minute: int.parse(alarmMatch.group(2)!),
+      );
+    }
+    throw Exception('No independent device action in hint: ${step.actionHint}');
   }
 
   void _report(String message) {
@@ -739,6 +941,17 @@ Step ${step + 1}/${_aiService.maxSteps}. Look at the text dump and coordinates. 
           success = await _screenService.clickAt(x, y);
           actionResult = success ? 'Clicked at ($x, $y)' : 'Click failed';
           break;
+        case 'click_element':
+          final used = await _screenService.clickElement(
+            text: step.params['text'] as String? ?? '',
+            x: (step.params['x'] as num?)?.toDouble(),
+            y: (step.params['y'] as num?)?.toDouble(),
+          );
+          success = used != null;
+          actionResult = success
+              ? 'Clicked via $used'
+              : 'Could not click element';
+          break;
         case 'type_text':
           final text = step.params['text'] as String? ?? '';
           final hint = step.params['field_hint'] as String?;
@@ -794,10 +1007,7 @@ Step ${step + 1}/${_aiService.maxSteps}. Look at the text dump and coordinates. 
       }
 
       results.add('Memory Replay Step ${i + 1}: $actionResult');
-      developer.log(
-        '=== MEMORY REPLAY RESULT ===\n$actionResult',
-        name: 'PrivateAgent',
-      );
+      AppLog.debug('TaskExecutor', 'Memory replay step done', step.action);
 
       if (!success) {
         return false; // Break out of replay if a step fails
