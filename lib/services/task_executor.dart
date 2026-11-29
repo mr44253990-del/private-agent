@@ -393,7 +393,7 @@ Step ${step + 1}/${_aiService.maxSteps}. Look at the text dump and coordinates. 
           return 'Task cancelled.';
         }
 
-        final aiResponse = result as AiResponse;
+        final aiResponse = result;
         response = aiResponse.content;
         totalTokens += aiResponse.totalTokens;
 
@@ -457,12 +457,10 @@ Step ${step + 1}/${_aiService.maxSteps}. Look at the text dump and coordinates. 
 
       // 4. Parse the action (with one retry on failure)
       Map<String, dynamic>? actionJson;
-      String? parsedJsonStr;
       try {
         String jsonStr = _extractJson(response);
 
         actionJson = jsonDecode(jsonStr) as Map<String, dynamic>;
-        parsedJsonStr = jsonStr;
       } catch (firstError) {
         // First attempt failed — retry once
         AppLog.info('TaskExecutor', 'JSON parse failed, retrying step');
@@ -479,8 +477,7 @@ Step ${step + 1}/${_aiService.maxSteps}. Look at the text dump and coordinates. 
 
           String jsonStr = _extractJson(retryResponse.content);
           actionJson = jsonDecode(jsonStr) as Map<String, dynamic>;
-          parsedJsonStr = jsonStr;
-        } catch (e) {
+          } catch (e) {
           results.add('Step ${step + 1}: Error after retry: $e');
 
           String debugInfo = 'Error: $e';
@@ -626,6 +623,10 @@ Step ${step + 1}/${_aiService.maxSteps}. Look at the text dump and coordinates. 
           break;
 
         case 'done':
+          // ignore: dead_code — lastStepVerified is loop-carried: it is
+          // true on the first iteration (which is what the analyzer sees),
+          // but on later iterations it holds the previous step's
+          // verification result, so this branch is reachable.
           if (!lastStepVerified) {
             results.add('Model said done but the last step was not verified.');
             _report('Not done yet — the last step did not verify. Continuing.');
