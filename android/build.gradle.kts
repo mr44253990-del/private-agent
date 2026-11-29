@@ -1,3 +1,4 @@
+import com.android.build.gradle.LibraryExtension
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
@@ -27,16 +28,33 @@ tasks.register<Delete>("clean") {
 }
 
 // AGP 9 / Kotlin 2.x fail the build when a module's Kotlin JVM target
-// is LOWER than its Java target (plugins ship mixed Java targets —
-// volume_controller 11, audioplayers_android 17 — while the Kotlin
-// plugin defaults to 1.8). Set every plugin module's Kotlin target to
-// 17, which is >= every plugin's Java target. The :app module is
-// excluded: it uses Java/Kotlin 17, set in app/build.gradle.kts.
+// does not EQUAL its Java target (Kotlin < Java fails, Kotlin > Java
+// fails too — flutter_tts proved the second: Java 11 vs Kotlin 17).
+// Plugins ship mixed Java targets (volume_controller / flutter_tts 11,
+// audioplayers_android 17) while the Kotlin plugin defaults to 1.8.
+// Mirror each plugin module's Java target — read from
+// android.compileOptions, which is set during the plugin's own build
+// script evaluation, i.e. before any compile task is created — into
+// its Kotlin tasks. The :app module is excluded: it uses Java/Kotlin
+// 17, set in app/build.gradle.kts.
 subprojects {
     if (name != "app") {
         tasks.withType<KotlinCompile>().configureEach {
-            compilerOptions {
-                jvmTarget.set(JvmTarget.JVM_17)
+            val javaVersion = project.extensions
+                .findByType(LibraryExtension::class.java)
+                ?.compileOptions
+                ?.sourceCompatibility
+                ?.toString()
+            val jvmTarget = when (javaVersion) {
+                "17" -> JvmTarget.JVM_17
+                "11" -> JvmTarget.JVM_11
+                "1.8", "8" -> JvmTarget.JVM_1_8
+                else -> null
+            }
+            if (jvmTarget != null) {
+                compilerOptions {
+                    this.jvmTarget.set(jvmTarget)
+                }
             }
         }
     }
