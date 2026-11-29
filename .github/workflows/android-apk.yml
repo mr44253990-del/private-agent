@@ -39,6 +39,11 @@ jobs:
       - name: Analyze
         run: flutter analyze --no-fatal-infos
 
+      # dart_piper_tts builds its Rust native library for the Linux host
+      # during `flutter test`; that needs the ALSA dev headers.
+      - name: Install Linux test deps
+        run: sudo apt-get update -qq && sudo apt-get install -y libasound2-dev
+
       - name: Run tests
         run: flutter test
 
