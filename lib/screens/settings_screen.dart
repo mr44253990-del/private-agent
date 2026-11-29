@@ -1,11 +1,21 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../config/app_themes.dart';
+import '../config/permission_info.dart';
 import '../main.dart';
 import '../services/ai_service.dart';
+import '../services/app_log.dart';
+import '../services/avatar_state_service.dart';
+import '../services/secure_settings_service.dart';
 import '../services/shizuku_service.dart';
 import '../services/screen_automation_service.dart';
 import '../services/telegram_service.dart';
+import '../services/voice_engine.dart';
+import '../services/voice_model_manager.dart';
+import '../widgets/assistant_avatar.dart';
 import 'task_history_screen.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
@@ -45,6 +55,26 @@ class _SettingsScreenState extends State<SettingsScreen>
   bool _floatingIconEnabled = false;
   bool _isOverlayPermissionGranted = false;
 
+  // Phase 1: voice, avatar, theme, Telegram hardening (all auto-saved).
+  VoiceSettings _voiceSettings = VoiceSettings();
+  late TextEditingController _telegramAllowlistController;
+  late TextEditingController _groqKeyController;
+  late TextEditingController _deepgramKeyController;
+  late TextEditingController _assemblyAiKeyController;
+  late TextEditingController _elevenLabsKeyController;
+  late TextEditingController _cartesiaKeyController;
+  late TextEditingController _cartesiaVoiceController;
+  bool _telegramShareContactDetails = false;
+  bool _telegramTrustedMode = false;
+  bool _debugLogging = false;
+  AvatarStyle _avatarStyle = AvatarStyle.classic;
+  Color _avatarAccent = AppThemes.midnight.avatarAccent;
+  String? _avatarCustomImage;
+  String _themeId = AppThemes.midnight.id;
+  final Map<String, double> _modelProgress = {};
+  final Set<String> _modelDownloading = {};
+  bool _modelCancelRequested = false;
+
   final Map<String, PermissionStatus> _permissions = {};
 
   @override
@@ -67,12 +97,28 @@ class _SettingsScreenState extends State<SettingsScreen>
     _useScreenCompression = widget.aiService.useScreenCompression;
     _useSystemPrompt = widget.aiService.useSystemPrompt;
 
+    _telegramAllowlistController = TextEditingController();
+    _groqKeyController = TextEditingController();
+    _deepgramKeyController = TextEditingController();
+    _assemblyAiKeyController = TextEditingController();
+    _elevenLabsKeyController = TextEditingController();
+    _cartesiaKeyController = TextEditingController();
+    _cartesiaVoiceController = TextEditingController();
+    _loadPhase1Prefs();
+
     // Auto-save listeners
     _apiKeyController.addListener(_autoSave);
     _baseUrlController.addListener(_autoSave);
     _modelController.addListener(_autoSave);
     _telegramTokenController.addListener(_autoSave);
     _maxTokensController.addListener(_autoSave);
+    _telegramAllowlistController.addListener(_autoSave);
+    _groqKeyController.addListener(_autoSave);
+    _deepgramKeyController.addListener(_autoSave);
+    _assemblyAiKeyController.addListener(_autoSave);
+    _elevenLabsKeyController.addListener(_autoSave);
+    _cartesiaKeyController.addListener(_autoSave);
+    _cartesiaVoiceController.addListener(_autoSave);
 
     _checkPermissions();
     _checkOverlayStatus();
@@ -89,6 +135,47 @@ class _SettingsScreenState extends State<SettingsScreen>
     }
   }
 
+  Future<void> _loadPhase1Prefs() async {
+    _voiceSettings = await VoiceSettings.load();
+    final prefs = await SharedPreferences.getInstance();
+    _telegramAllowlistController.text =
+        prefs.getString('telegram_allowed_chat_id') ?? '';
+    _telegramShareContactDetails =
+        prefs.getBool('telegram_share_contact_details') ?? false;
+    _telegramTrustedMode = prefs.getBool('telegram_trusted_mode') ?? false;
+    _debugLogging = prefs.getBool('debug_logging') ?? false;
+    _avatarStyle = AvatarStyleLabel.fromId(prefs.getString('avatar_style'));
+    final colorValue = prefs.getInt('avatar_color');
+    if (colorValue != null) _avatarAccent = Color(colorValue);
+    _avatarCustomImage = prefs.getString('avatar_custom_image_path');
+    _themeId = prefs.getString('themeId') ?? AppThemes.midnight.id;
+    _groqKeyController.text =
+        await SecureSettingsService.read(SecureSettingsService.groqApiKeyKey) ??
+        '';
+    _deepgramKeyController.text =
+        await SecureSettingsService.read(
+          SecureSettingsService.deepgramApiKeyKey,
+        ) ??
+        '';
+    _assemblyAiKeyController.text =
+        await SecureSettingsService.read(
+          SecureSettingsService.assemblyAiApiKeyKey,
+        ) ??
+        '';
+    _elevenLabsKeyController.text =
+        await SecureSettingsService.read(
+          SecureSettingsService.elevenLabsApiKeyKey,
+        ) ??
+        '';
+    _cartesiaKeyController.text =
+        await SecureSettingsService.read(
+          SecureSettingsService.cartesiaApiKeyKey,
+        ) ??
+        '';
+    _cartesiaVoiceController.text = _voiceSettings.cartesiaVoiceId;
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
@@ -97,11 +184,25 @@ class _SettingsScreenState extends State<SettingsScreen>
     _modelController.removeListener(_autoSave);
     _telegramTokenController.removeListener(_autoSave);
     _maxTokensController.removeListener(_autoSave);
+    _telegramAllowlistController.removeListener(_autoSave);
+    _groqKeyController.removeListener(_autoSave);
+    _deepgramKeyController.removeListener(_autoSave);
+    _assemblyAiKeyController.removeListener(_autoSave);
+    _elevenLabsKeyController.removeListener(_autoSave);
+    _cartesiaKeyController.removeListener(_autoSave);
+    _cartesiaVoiceController.removeListener(_autoSave);
     _apiKeyController.dispose();
     _baseUrlController.dispose();
     _modelController.dispose();
     _telegramTokenController.dispose();
     _maxTokensController.dispose();
+    _telegramAllowlistController.dispose();
+    _groqKeyController.dispose();
+    _deepgramKeyController.dispose();
+    _assemblyAiKeyController.dispose();
+    _elevenLabsKeyController.dispose();
+    _cartesiaKeyController.dispose();
+    _cartesiaVoiceController.dispose();
     super.dispose();
   }
 
@@ -145,11 +246,6 @@ class _SettingsScreenState extends State<SettingsScreen>
       model: _modelController.text.trim(),
     );
 
-    widget.telegramService.saveSettings(
-      botToken: _telegramTokenController.text.trim(),
-      isEnabled: _telegramEnabled,
-    );
-
     widget.aiService.saveMaxSteps(_maxSteps.toInt());
     widget.aiService.saveDisableMaxSteps(_disableMaxSteps);
     widget.aiService.saveAdvancedSettings(
@@ -158,6 +254,68 @@ class _SettingsScreenState extends State<SettingsScreen>
       useScreenCompression: _useScreenCompression,
       useSystemPrompt: _useSystemPrompt,
     );
+
+    // Phase 1 fields — every control on this screen auto-saves (K-1).
+    _voiceSettings.cartesiaVoiceId = _cartesiaVoiceController.text.trim();
+    unawaited(_voiceSettings.save());
+    unawaited(
+      SecureSettingsService.write(
+        SecureSettingsService.groqApiKeyKey,
+        _groqKeyController.text.trim(),
+      ),
+    );
+    unawaited(
+      SecureSettingsService.write(
+        SecureSettingsService.deepgramApiKeyKey,
+        _deepgramKeyController.text.trim(),
+      ),
+    );
+    unawaited(
+      SecureSettingsService.write(
+        SecureSettingsService.assemblyAiApiKeyKey,
+        _assemblyAiKeyController.text.trim(),
+      ),
+    );
+    unawaited(
+      SecureSettingsService.write(
+        SecureSettingsService.elevenLabsApiKeyKey,
+        _elevenLabsKeyController.text.trim(),
+      ),
+    );
+    unawaited(
+      SecureSettingsService.write(
+        SecureSettingsService.cartesiaApiKeyKey,
+        _cartesiaKeyController.text.trim(),
+      ),
+    );
+    widget.telegramService.saveSettings(
+      botToken: _telegramTokenController.text.trim(),
+      isEnabled: _telegramEnabled,
+      allowedChatId: _telegramAllowlistController.text.trim(),
+      shareContactDetails: _telegramShareContactDetails,
+      trustedMode: _telegramTrustedMode,
+    );
+    unawaited(AppLog.setVerbose(_debugLogging));
+    unawaited(_saveAvatarPrefs());
+  }
+
+  Future<void> _saveAvatarPrefs() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('avatar_style', _avatarStyle.name);
+    await prefs.setInt('avatar_color', _avatarAccent.value);
+    if (_avatarCustomImage != null) {
+      await prefs.setString('avatar_custom_image_path', _avatarCustomImage!);
+    } else {
+      await prefs.remove('avatar_custom_image_path');
+    }
+  }
+
+  Future<void> _pickAvatarPhoto() async {
+    final picker = ImagePicker();
+    final file = await picker.pickImage(source: ImageSource.gallery);
+    if (file == null) return;
+    setState(() => _avatarCustomImage = file.path);
+    _autoSave();
   }
 
   Future<void> _fetchModels() async {
@@ -231,6 +389,79 @@ class _SettingsScreenState extends State<SettingsScreen>
         ),
       );
     }
+  }
+
+  Widget _buildModelRow(OfflineModel model, bool isDark) {
+    return FutureBuilder<bool>(
+      future: VoiceModelManager.isDownloaded(model),
+      builder: (context, snapshot) {
+        final downloaded = snapshot.data ?? false;
+        final downloading = _modelDownloading.contains(model.id);
+        final progress = _modelProgress[model.id];
+        return ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(model.name),
+          subtitle: Text(
+            downloading
+                ? 'Downloading… ${((progress ?? 0) * 100).round()}%'
+                : '${model.sizeLabel} • ${downloaded ? 'Downloaded' : 'Not downloaded'}',
+          ),
+          trailing: downloading
+              ? const SizedBox(
+                  width: 24,
+                  height: 24,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : TextButton(
+                  onPressed: () async {
+                    if (downloaded) {
+                      await VoiceModelManager.delete(model);
+                      if (mounted) setState(() {});
+                      return;
+                    }
+                    setState(() {
+                      _modelDownloading.add(model.id);
+                      _modelCancelRequested = false;
+                    });
+                    try {
+                      await VoiceModelManager.download(
+                        model,
+                        onProgress: (value) {
+                          if (mounted) {
+                            setState(
+                              () => _modelProgress[model.id] = value,
+                            );
+                          }
+                        },
+                        isCancelled: () => _modelCancelRequested,
+                      );
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('${model.name} downloaded.'),
+                          ),
+                        );
+                      }
+                    } catch (e) {
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('Download failed: $e')),
+                        );
+                      }
+                    } finally {
+                      if (mounted) {
+                        setState(() {
+                          _modelDownloading.remove(model.id);
+                          _modelProgress.remove(model.id);
+                        });
+                      }
+                    }
+                  },
+                  child: Text(downloaded ? 'Delete' : 'Download'),
+                ),
+        );
+      },
+    );
   }
 
   Widget _buildSettingsCard({
@@ -433,6 +664,375 @@ class _SettingsScreenState extends State<SettingsScreen>
                     ),
                   );
                 },
+              ),
+            ],
+          ),
+
+          // 1b. Colour theme (Phase 1 item (h)) — 4 themes, live-applied.
+          _buildSettingsCard(
+            icon: Icons.palette_outlined,
+            title: 'Colour Theme',
+            subtitle: 'Applied everywhere instantly, saved automatically',
+            isDark: isDark,
+            children: [
+              GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 2,
+                  mainAxisSpacing: 10,
+                  crossAxisSpacing: 10,
+                  childAspectRatio: 2.4,
+                ),
+                itemCount: AppThemes.all.length,
+                itemBuilder: (context, index) {
+                  final theme = AppThemes.all[index];
+                  final selected = _themeId == theme.id;
+                  return InkWell(
+                    onTap: () async {
+                      setState(() => _themeId = theme.id);
+                      await setAppTheme(theme.id);
+                    },
+                    borderRadius: BorderRadius.circular(14),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: selected
+                              ? theme.primary
+                              : (isDark
+                                    ? const Color(0xFF334155)
+                                    : const Color(0xFFE2E8F0)),
+                          width: selected ? 2 : 1,
+                        ),
+                        color: isDark ? theme.darkSurface : Colors.white,
+                      ),
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 26,
+                            height: 26,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: theme.primary,
+                            ),
+                            child: selected
+                                ? const Icon(
+                                    Icons.check,
+                                    size: 16,
+                                    color: Colors.white,
+                                  )
+                                : null,
+                          ),
+                          const SizedBox(width: 10),
+                          Text(
+                            theme.name,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ],
+          ),
+
+          // 1c. Avatar (Phase 1 item (d)) — style, colour, custom photo.
+          _buildSettingsCard(
+            icon: Icons.face_retouching_natural_outlined,
+            title: 'Assistant Avatar',
+            subtitle: 'Shown on Home and as the floating bubble',
+            isDark: isDark,
+            children: [
+              Center(
+                child: AssistantAvatar(
+                  state: AvatarState.idle,
+                  size: 84,
+                  style: _avatarStyle,
+                  accent: _avatarAccent,
+                  customImagePath: _avatarCustomImage,
+                ),
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'Style',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                children: AvatarStyle.values.map((style) {
+                  return ChoiceChip(
+                    label: Text(style.label),
+                    selected: _avatarStyle == style,
+                    onSelected: (_) {
+                      setState(() => _avatarStyle = style);
+                      _autoSave();
+                    },
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'Colour',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 10,
+                children:
+                    [
+                      AppThemes.midnight.avatarAccent,
+                      AppThemes.ocean.avatarAccent,
+                      AppThemes.sunset.avatarAccent,
+                      AppThemes.forest.avatarAccent,
+                      const Color(0xFF7C3AED),
+                    ].map((color) {
+                      final selected = _avatarAccent.value == color.value;
+                      return GestureDetector(
+                        onTap: () {
+                          setState(() => _avatarAccent = color);
+                          _autoSave();
+                        },
+                        child: Container(
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: color,
+                            border: selected
+                                ? Border.all(color: Colors.white, width: 3)
+                                : null,
+                            boxShadow: selected
+                                ? [
+                                    BoxShadow(
+                                      color: color.withOpacity(0.5),
+                                      blurRadius: 8,
+                                    ),
+                                  ]
+                                : null,
+                          ),
+                        ),
+                      );
+                    }).toList(),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  FilledButton.icon(
+                    onPressed: _pickAvatarPhoto,
+                    icon: const Icon(Icons.photo_rounded, size: 18),
+                    label: const Text('Use my photo'),
+                  ),
+                  if (_avatarCustomImage != null) ...[
+                    const SizedBox(width: 8),
+                    TextButton(
+                      onPressed: () {
+                        setState(() => _avatarCustomImage = null);
+                        _autoSave();
+                      },
+                      child: const Text('Remove photo'),
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          ),
+
+          // 1d. Voice — hands-free engine (Phase 1 item (e)).
+          _buildSettingsCard(
+            icon: Icons.record_voice_over_outlined,
+            title: 'Voice',
+            subtitle: 'Hands-free talking, speech engines, offline models',
+            isDark: isDark,
+            children: [
+              SwitchListTile(
+                title: const Text('Hands-free voice'),
+                subtitle: const Text(
+                  'Mic stays on; silence auto-sends, replies are spoken, and you can interrupt while it speaks.',
+                ),
+                value: _voiceSettings.handsFree,
+                onChanged: (val) {
+                  setState(() => _voiceSettings.handsFree = val);
+                  _autoSave();
+                },
+                contentPadding: EdgeInsets.zero,
+              ),
+              DropdownButtonFormField<SttEngineId>(
+                value: _voiceSettings.sttEngine,
+                decoration: _buildInputDecoration(
+                  labelText: 'Speech recognition (STT)',
+                  prefixIcon: const Icon(Icons.mic_rounded, size: 18),
+                ),
+                items: SttEngineId.values
+                    .map(
+                      (e) => DropdownMenuItem(value: e, child: Text(e.label)),
+                    )
+                    .toList(),
+                onChanged: (val) {
+                  if (val == null) return;
+                  setState(() => _voiceSettings.sttEngine = val);
+                  _autoSave();
+                },
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<TtsEngineId>(
+                value: _voiceSettings.ttsEngine,
+                decoration: _buildInputDecoration(
+                  labelText: 'Voice output (TTS)',
+                  prefixIcon: const Icon(Icons.volume_up_rounded, size: 18),
+                ),
+                items: TtsEngineId.values
+                    .map(
+                      (e) => DropdownMenuItem(value: e, child: Text(e.label)),
+                    )
+                    .toList(),
+                onChanged: (val) {
+                  if (val == null) return;
+                  setState(() => _voiceSettings.ttsEngine = val);
+                  _autoSave();
+                },
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                value: _voiceSettings.language,
+                decoration: _buildInputDecoration(
+                  labelText: 'Language',
+                  prefixIcon: const Icon(Icons.language_rounded, size: 18),
+                ),
+                items: const [
+                  DropdownMenuItem(value: 'en', child: Text('English')),
+                  DropdownMenuItem(value: 'bn', child: Text('Bengali (বাংলা)')),
+                ],
+                onChanged: (val) {
+                  if (val == null) return;
+                  setState(() => _voiceSettings.language = val);
+                  _autoSave();
+                },
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Silence before auto-send: ${_voiceSettings.vadSilenceMs} ms',
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+              Slider(
+                value: _voiceSettings.vadSilenceMs.toDouble(),
+                min: 400,
+                max: 1200,
+                divisions: 8,
+                label: '${_voiceSettings.vadSilenceMs} ms',
+                onChanged: (val) {
+                  setState(
+                    () => _voiceSettings.vadSilenceMs = val.round(),
+                  );
+                  _autoSave();
+                },
+              ),
+              Text(
+                'Speech rate: ${_voiceSettings.ttsRate.toStringAsFixed(2)}',
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+              Slider(
+                value: _voiceSettings.ttsRate,
+                min: 0.25,
+                max: 1.5,
+                label: _voiceSettings.ttsRate.toStringAsFixed(2),
+                onChanged: (val) {
+                  setState(() => _voiceSettings.ttsRate = val);
+                  _autoSave();
+                },
+              ),
+              const SizedBox(height: 8),
+              FilledButton.icon(
+                onPressed: () async {
+                  final engine = VoiceEngine(_voiceSettings);
+                  await engine.testVoice();
+                },
+                icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                label: const Text('Test voice'),
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'Cloud provider keys (stored securely, never in plain text)',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _groqKeyController,
+                decoration: _buildInputDecoration(
+                  labelText: 'Groq API key (Whisper STT)',
+                  hintText: 'gsk-...',
+                  prefixIcon: const Icon(Icons.key_rounded, size: 18),
+                ),
+                obscureText: true,
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _deepgramKeyController,
+                decoration: _buildInputDecoration(
+                  labelText: 'Deepgram API key (STT)',
+                  hintText: 'Deepgram key',
+                  prefixIcon: const Icon(Icons.key_rounded, size: 18),
+                ),
+                obscureText: true,
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _assemblyAiKeyController,
+                decoration: _buildInputDecoration(
+                  labelText: 'AssemblyAI API key (STT)',
+                  hintText: 'AssemblyAI key',
+                  prefixIcon: const Icon(Icons.key_rounded, size: 18),
+                ),
+                obscureText: true,
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _elevenLabsKeyController,
+                decoration: _buildInputDecoration(
+                  labelText: 'ElevenLabs API key (TTS)',
+                  hintText: 'sk-...',
+                  prefixIcon: const Icon(Icons.key_rounded, size: 18),
+                ),
+                obscureText: true,
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _cartesiaKeyController,
+                decoration: _buildInputDecoration(
+                  labelText: 'Cartesia API key (TTS)',
+                  hintText: 'Cartesia key',
+                  prefixIcon: const Icon(Icons.key_rounded, size: 18),
+                ),
+                obscureText: true,
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _cartesiaVoiceController,
+                decoration: _buildInputDecoration(
+                  labelText: 'Cartesia voice id',
+                  hintText: 'Paste a voice id from cartesia.ai',
+                  prefixIcon: const Icon(Icons.person_rounded, size: 18),
+                ),
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'Offline models (downloaded on demand, never bundled)',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'Vosk = offline speech recognition. Piper = offline voice. '
+                'Downloads are large; Wi-Fi is recommended.',
+                style: TextStyle(fontSize: 12),
+              ),
+              const SizedBox(height: 8),
+              ...VoiceModelManager.availableModels.map(
+                (model) => _buildModelRow(model, isDark),
               ),
             ],
           ),
@@ -767,6 +1367,50 @@ class _SettingsScreenState extends State<SettingsScreen>
                 },
                 contentPadding: EdgeInsets.zero,
               ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _telegramAllowlistController,
+                decoration: _buildInputDecoration(
+                  labelText: 'Allowed chat id (required)',
+                  hintText: 'e.g. 123456789',
+                  prefixIcon: const Icon(Icons.shield_rounded, size: 18),
+                ),
+                keyboardType: TextInputType.number,
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Only this Telegram chat can command the assistant. '
+                'Send /start to the bot and it will reply with your chat id. '
+                'Empty = the bot refuses everyone.',
+                style: TextStyle(fontSize: 12),
+              ),
+              SwitchListTile(
+                title: const Text('Share contact details to Telegram'),
+                subtitle: const Text(
+                  'OFF by default: Telegram only gets "Found N contacts". '
+                  'Turn on to send names/numbers to the allowlisted chat.',
+                ),
+                value: _telegramShareContactDetails,
+                onChanged: (val) {
+                  setState(() => _telegramShareContactDetails = val);
+                  _autoSave();
+                },
+                contentPadding: EdgeInsets.zero,
+              ),
+              SwitchListTile(
+                title: const Text('Telegram trusted mode'),
+                subtitle: const Text(
+                  'OFF by default: calls, SMS and shell commands from '
+                  'Telegram need a YES reply first. Only enable if you '
+                  'understand the risk.',
+                ),
+                value: _telegramTrustedMode,
+                onChanged: (val) {
+                  setState(() => _telegramTrustedMode = val);
+                  _autoSave();
+                },
+                contentPadding: EdgeInsets.zero,
+              ),
             ],
           ),
 
@@ -814,6 +1458,30 @@ class _SettingsScreenState extends State<SettingsScreen>
             ],
           ),
 
+          // 8b. Privacy + diagnostics card (audit §7 item 9).
+          _buildSettingsCard(
+            icon: Icons.privacy_tip_outlined,
+            title: 'Privacy',
+            subtitle: 'What leaves your device',
+            isDark: isDark,
+            children: [
+              const Text(PermissionInfo.privacyDisclosure),
+              SwitchListTile(
+                title: const Text('Verbose debug logging'),
+                subtitle: const Text(
+                  'OFF by default. When on, short status lines are written '
+                  'to logcat — never message text, contacts or screen dumps.',
+                ),
+                value: _debugLogging,
+                onChanged: (val) {
+                  setState(() => _debugLogging = val);
+                  _autoSave();
+                },
+                contentPadding: EdgeInsets.zero,
+              ),
+            ],
+          ),
+
           // 9. About / Links Card
           _buildSettingsCard(
             icon: Icons.info_outline_rounded,
@@ -821,47 +1489,41 @@ class _SettingsScreenState extends State<SettingsScreen>
             subtitle: 'Resources and repository access',
             isDark: isDark,
             children: [
-              ListTile(
+              const ListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Project Repository'),
-                subtitle: const Text('View source code on GitHub'),
-                leading: const Icon(Icons.code_rounded),
-                onTap: () {
-                  launchUrl(
-                    Uri.parse('https://github.com/orailnoor/private-agent'),
-                    mode: LaunchMode.externalApplication,
-                  );
-                },
+                title: Text('Rakibul'),
+                subtitle: Text('Creator of Rakib Assistant'),
+                leading: Icon(Icons.person_rounded),
               ),
               ListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Orailnoor on YouTube'),
-                subtitle: const Text('Subscribe for tutorials and updates'),
+                title: const Text('Rakib BD1 on YouTube'),
+                subtitle: const Text('youtube.com/@rakibbd2'),
                 leading: const Icon(
                   Icons.play_circle_fill_rounded,
                   color: Colors.red,
                 ),
                 onTap: () {
                   launchUrl(
-                    Uri.parse('https://www.youtube.com/orailnoor'),
+                    Uri.parse('https://www.youtube.com/@rakibbd2'),
                     mode: LaunchMode.externalApplication,
                   );
                 },
               ),
               ListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Tech Jarves on YouTube'),
-                subtitle: const Text('Subscribe for tutorials and updates'),
-                leading: const Icon(
-                  Icons.play_circle_fill_rounded,
-                  color: Colors.red,
-                ),
+                title: const Text('mr4425390@gmail.com'),
+                subtitle: const Text('Email'),
+                leading: const Icon(Icons.email_rounded),
                 onTap: () {
-                  launchUrl(
-                    Uri.parse('https://www.youtube.com/techjarves'),
-                    mode: LaunchMode.externalApplication,
-                  );
+                  launchUrl(Uri.parse('mailto:mr4425390@gmail.com'));
                 },
+              ),
+              const ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text('Version 1.1.0'),
+                subtitle: Text('Rakib Assistant — Phase 1'),
+                leading: Icon(Icons.info_rounded),
               ),
             ],
           ),
@@ -887,6 +1549,9 @@ class _SettingsScreenState extends State<SettingsScreen>
       'Notifications': Icons.notifications,
     };
 
+    final whyByName = {
+      for (final info in PermissionInfo.all) info.title.split(' (').first: info.why,
+    };
     final list = permissionMap.entries.map((entry) {
       final status = _permissions[entry.key];
       final isGranted = status?.isGranted ?? false;
@@ -894,6 +1559,10 @@ class _SettingsScreenState extends State<SettingsScreen>
       return ListTile(
         leading: Icon(icons[entry.key]),
         title: Text(entry.key),
+        subtitle: Text(
+          whyByName[entry.key] ?? '',
+          style: const TextStyle(fontSize: 12),
+        ),
         trailing: isGranted
             ? Icon(
                 Icons.check_circle,

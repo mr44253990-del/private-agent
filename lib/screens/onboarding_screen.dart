@@ -3,6 +3,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
 import 'dart:ui';
+import '../config/permission_info.dart';
 import '../services/ai_service.dart';
 import '../services/screen_automation_service.dart';
 import 'home_screen.dart';
@@ -859,11 +860,25 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                 const SizedBox(height: 12),
                 _buildPermissionCard(
                   'SMS',
-                  'Allows the AI to send and read text messages on your behalf when requested.',
+                  'Lets Rakib Assistant open your Messages app with a number and text prefilled — you always press Send yourself.',
                   Icons.sms_rounded,
                   _isSmsGranted,
                   () => _requestPermission(Permission.sms),
                   isDark,
+                ),
+                const SizedBox(height: 16),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? const Color(0xFF1E293B)
+                        : const Color(0xFFF1F5F9),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Text(
+                    PermissionInfo.privacyDisclosure,
+                    style: TextStyle(fontSize: 12.5, height: 1.5),
+                  ),
                 ),
                 const SizedBox(height: 24),
               ],

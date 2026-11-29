@@ -3,17 +3,22 @@ import 'dart:convert';
 import 'dart:developer';
 import 'package:flutter/material.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
-import 'package:speech_to_text/speech_to_text.dart' as stt;
-import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:android_intent_plus/android_intent.dart';
 import 'package:android_intent_plus/flag.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'config/app_themes.dart';
+import 'models/chat_message.dart';
+import 'models/task_plan.dart';
 import 'services/ai_service.dart';
+import 'services/app_log.dart';
+import 'services/avatar_state_service.dart';
 import 'services/task_executor.dart';
 import 'services/screen_automation_service.dart';
 import 'services/app_launcher_service.dart';
 import 'services/shizuku_service.dart';
 import 'services/chat_history_service.dart';
-import 'models/chat_message.dart';
+import 'services/voice_engine.dart';
+import 'widgets/assistant_avatar.dart';
 import 'widgets/message_bubble.dart';
 
 class OverlayApp extends StatefulWidget {
@@ -23,14 +28,23 @@ class OverlayApp extends StatefulWidget {
   State<OverlayApp> createState() => _OverlayAppState();
 }
 
+enum _OverlayMode { bubble, mini, full }
+
 class _OverlayAppState extends State<OverlayApp> {
-  bool _isExpanded = false;
+  _OverlayMode _mode = _OverlayMode.bubble;
   final TextEditingController _taskController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
   bool _isSent = false;
   bool _isListening = false;
-  final stt.SpeechToText _speech = stt.SpeechToText();
   final List<ChatMessage> _messages = [];
+  VoiceEngine? _voiceEngine;
+  VoiceSettings _voiceSettings = VoiceSettings();
+  String _currentStep = '';
+  String _streamingSnippet = '';
+  TaskPlan? _currentPlan;
+  AvatarStyle _avatarStyle = AvatarStyle.classic;
+  Color _avatarAccent = AppThemes.midnight.avatarAccent;
+  String? _avatarCustomImage;
 
   late final AiService _aiService;
   late final ScreenAutomationService _screenService;
@@ -44,7 +58,7 @@ class _OverlayAppState extends State<OverlayApp> {
   @override
   void initState() {
     super.initState();
-    _speech.initialize();
+    _initVoice();
 
     _aiService = AiService();
     _screenService = ScreenAutomationService();
@@ -68,9 +82,29 @@ class _OverlayAppState extends State<OverlayApp> {
   @override
   void dispose() {
     _overlaySubscription?.cancel();
+    _voiceEngine?.dispose();
     _taskController.dispose();
     _scrollController.dispose();
     super.dispose();
+  }
+
+  Future<void> _initVoice() async {
+    try {
+      _voiceSettings = await VoiceSettings.load();
+      _voiceEngine = VoiceEngine(_voiceSettings)
+        ..onTranscript = (text) => _sendTask(text);
+      final prefs = await SharedPreferences.getInstance();
+      _avatarStyle = AvatarStyleLabel.fromId(prefs.getString('avatar_style'));
+      final colorValue = prefs.getInt('avatar_color');
+      if (colorValue != null) _avatarAccent = Color(colorValue);
+      _avatarCustomImage = prefs.getString('avatar_custom_image_path');
+      if (_voiceSettings.handsFree) {
+        await _voiceEngine?.startHandsFree();
+      }
+      if (mounted) setState(() {});
+    } catch (_) {
+      // Overlay isolate: voice is best-effort; text input still works.
+    }
   }
 
   void _handleMainAppEvent(dynamic event) {
@@ -106,7 +140,7 @@ class _OverlayAppState extends State<OverlayApp> {
     if (type == 'OVERLAY_RESET') {
       if (!mounted) return;
       setState(() {
-        _isExpanded = false;
+        _mode = _OverlayMode.bubble;
         _isSent = false;
       });
       return;
@@ -121,19 +155,30 @@ class _OverlayAppState extends State<OverlayApp> {
   }
 
   Future<void> _initializeServices() async {
-    // 1. Send registration broadcast first so native MethodChannels are active
-    final intent = const AndroidIntent(
-      action: 'com.orailnoor.privateagent.REGISTER_BACKGROUND_CHANNELS',
-      package: 'com.orailnoor.privateagent',
-    );
-    try {
-      await intent.sendBroadcast();
-    } catch (e) {
-      log("Broadcast error: $e");
+    // 1. Register the accessibility channel on this (overlay) engine.
+    // The vendored plugin caches this engine under 'myCachedEngine', and
+    // BackgroundEngineReceiver registers the channel on it — but only once
+    // the plugin has attached in the main app, so retry a few times and
+    // verify with a ping before trusting the bridge.
+    for (var attempt = 0; attempt < 3; attempt++) {
+      const intent = AndroidIntent(
+        action: 'com.orailnoor.privateagent.REGISTER_BACKGROUND_CHANNELS',
+        package: 'com.orailnoor.privateagent',
+      );
+      try {
+        await intent.sendBroadcast();
+      } catch (e) {
+        log('Broadcast error: $e');
+      }
+      await Future.delayed(const Duration(milliseconds: 300));
+      if (await _screenService.waitUntilReady()) break;
+      if (attempt == 2) {
+        AppLog.info(
+          'Overlay',
+          'Background accessibility bridge did not answer after retries',
+        );
+      }
     }
-
-    // 2. Wait a brief moment for registration
-    await Future.delayed(const Duration(milliseconds: 150));
 
     // 3. Initialize AI Service settings
     await _aiService.init();
@@ -166,29 +211,18 @@ class _OverlayAppState extends State<OverlayApp> {
         });
   }
 
+  /// Overlay mic is the same hands-free VoiceEngine as Home (K-12):
+  /// one voice path, continuous listening, auto-send on silence.
   Future<void> _toggleListening() async {
-    if (_isListening) {
-      await _speech.stop();
+    final engine = _voiceEngine;
+    if (engine == null) return;
+    if (engine.isHandsFree) {
+      await engine.stopHandsFree();
       setState(() => _isListening = false);
-      return;
+    } else {
+      setState(() => _isListening = true);
+      await engine.startHandsFree();
     }
-
-    setState(() => _isListening = true);
-    await _speech.listen(
-      onResult: (SpeechRecognitionResult result) {
-        if (result.finalResult) {
-          setState(() {
-            _isListening = false;
-            _taskController.text = result.recognizedWords;
-          });
-          _sendTask(result.recognizedWords);
-        }
-      },
-      listenOptions: stt.SpeechListenOptions(
-        listenMode: stt.ListenMode.confirmation,
-        partialResults: false,
-      ),
-    );
   }
 
   Future<void> _sendTask(String task) async {
@@ -231,14 +265,19 @@ class _OverlayAppState extends State<OverlayApp> {
         screenService: _screenService,
         appLauncher: _appLauncher,
         shizukuService: _shizukuService,
+        onPlanUpdate: (plan) {
+          if (mounted) setState(() => _currentPlan = plan);
+        },
         onProgress: (msg) {
-          log("Overlay Task Progress: $msg");
+          AppLog.info('Overlay', 'Task progress', msg);
           if (mounted) {
             final progressMessage = ChatMessage(
               role: 'assistant',
               content: msg,
             );
             setState(() {
+              _currentStep = msg;
+              _streamingSnippet = msg;
               _messages.add(progressMessage);
               _scrollToBottom();
             });
@@ -298,35 +337,45 @@ class _OverlayAppState extends State<OverlayApp> {
 
   OverlayPosition? _savedBubblePosition;
 
+  /// Bubble (72x72 avatar) -> mini panel (300x140, live step + streaming
+  /// text) -> full panel (300x360) -> bubble. (Phase 1 item (f).)
   Future<void> _toggleExpanded() async {
-    if (!_isExpanded) {
-      // Save current bubble position before expanding
+    if (_mode == _OverlayMode.bubble) {
       _savedBubblePosition = await FlutterOverlayWindow.getOverlayPosition();
       final initialPosition = OverlayPosition(
         10,
         _savedBubblePosition?.y ?? 300,
       );
-      // Move to a safe position so the expanded panel stays on-screen
       await FlutterOverlayWindow.moveOverlay(initialPosition);
+      await FlutterOverlayWindow.resizeOverlay(300, 140, false);
+      setState(() => _mode = _OverlayMode.mini);
+    } else if (_mode == _OverlayMode.mini) {
       await FlutterOverlayWindow.resizeOverlay(300, 360, false);
       setState(() {
-        _isExpanded = true;
+        _mode = _OverlayMode.full;
         _scrollToBottom();
       });
     } else {
-      await FlutterOverlayWindow.resizeOverlay(56, 56, true);
-      // Restore the original bubble position
+      await FlutterOverlayWindow.resizeOverlay(72, 72, true);
       if (_savedBubblePosition != null) {
         await FlutterOverlayWindow.moveOverlay(_savedBubblePosition!);
       }
-      setState(() => _isExpanded = false);
+      setState(() => _mode = _OverlayMode.bubble);
     }
+  }
+
+  Future<void> _minimiseToBubble() async {
+    await FlutterOverlayWindow.resizeOverlay(72, 72, true);
+    if (_savedBubblePosition != null) {
+      await FlutterOverlayWindow.moveOverlay(_savedBubblePosition!);
+    }
+    setState(() => _mode = _OverlayMode.bubble);
   }
 
   Future<void> _openMainApp() async {
     if (mounted) {
       setState(() {
-        _isExpanded = false;
+        _mode = _OverlayMode.bubble;
         _isSent = false;
       });
     }
@@ -354,27 +403,114 @@ class _OverlayAppState extends State<OverlayApp> {
   }
 
   Widget _buildContent() {
-    if (!_isExpanded) {
+    if (_mode == _OverlayMode.bubble) {
       return GestureDetector(
         onTap: _toggleExpanded,
         child: SizedBox.expand(
-          child: Container(
-            decoration: BoxDecoration(
-              color: Colors.white,
-              shape: BoxShape.circle,
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withOpacity(0.25),
-                  blurRadius: 8,
-                  spreadRadius: 1,
-                  offset: const Offset(0, 2),
+          child: LiveAssistantAvatar(
+            size: 72,
+            style: _avatarStyle,
+            accent: _avatarAccent,
+            customImagePath: _avatarCustomImage,
+          ),
+        ),
+      );
+    }
+
+    if (_mode == _OverlayMode.mini) {
+      // Mini panel: avatar + live step + streaming text + progress.
+      final plan = _currentPlan;
+      return GestureDetector(
+        onTap: _toggleExpanded,
+        child: Container(
+          width: 300,
+          height: 140,
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: const Color(0xFFEAEAEA), width: 1),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withOpacity(0.15),
+                blurRadius: 12,
+                spreadRadius: 2,
+                offset: const Offset(0, 4),
+              ),
+            ],
+          ),
+          padding: const EdgeInsets.all(10),
+          child: Row(
+            children: [
+              LiveAssistantAvatar(
+                size: 52,
+                style: _avatarStyle,
+                accent: _avatarAccent,
+                customImagePath: _avatarCustomImage,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      _currentStep.isEmpty
+                          ? 'Rakib Assistant'
+                          : _currentStep,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.black87,
+                      ),
+                    ),
+                    if (_streamingSnippet.isNotEmpty &&
+                        _streamingSnippet != _currentStep)
+                      Text(
+                        _streamingSnippet,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: Colors.black54,
+                        ),
+                      ),
+                    if (plan != null) ...[
+                      const SizedBox(height: 6),
+                      LinearProgressIndicator(
+                        value: plan.progress,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                    ],
+                  ],
                 ),
-              ],
-            ),
-            padding: const EdgeInsets.all(4),
-            child: ClipOval(
-              child: Image.asset('assets/app-logo.png', fit: BoxFit.cover),
-            ),
+              ),
+              Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  GestureDetector(
+                    onTap: _toggleListening,
+                    child: Icon(
+                      _isListening ? Icons.mic : Icons.mic_none,
+                      color: _isListening
+                          ? Colors.red
+                          : const Color(0xFF4F46E5),
+                      size: 20,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  GestureDetector(
+                    onTap: _minimiseToBubble,
+                    child: const Icon(
+                      Icons.remove,
+                      color: Colors.black54,
+                      size: 18,
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
       );
@@ -418,15 +554,16 @@ class _OverlayAppState extends State<OverlayApp> {
                 children: [
                   Row(
                     children: [
-                      Image.asset(
-                        'assets/app-logo.png',
-                        width: 18,
-                        height: 18,
-                        fit: BoxFit.contain,
+                      AssistantAvatar(
+                        state: AvatarState.idle,
+                        size: 22,
+                        style: _avatarStyle,
+                        accent: _avatarAccent,
+                        customImagePath: _avatarCustomImage,
                       ),
                       const SizedBox(width: 8),
                       const Text(
-                        'Private Agent',
+                        'Rakib Assistant',
                         style: TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w600,

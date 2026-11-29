@@ -1,5 +1,6 @@
 import '../models/agent_action.dart';
 import '../models/chat_message.dart';
+import '../models/task_plan.dart';
 import 'app_launcher_service.dart';
 import 'contacts_service.dart';
 import 'communication_service.dart';
@@ -30,6 +31,7 @@ class ActionHandler {
     AgentAction action, {
     AiService? aiService,
     void Function(String)? onProgress,
+    void Function(TaskPlan plan)? onPlanUpdate,
   }) async {
     try {
       String result;
@@ -121,9 +123,17 @@ class ActionHandler {
           break;
 
         case 'click_element':
-          final text = action.params['text'] as String? ?? '';
-          final success = await _screenAutomation.clickByText(text);
-          result = success ? 'Clicked "$text"' : 'Could not find "$text" to click';
+          final used = await _screenAutomation.clickElement(
+            text: action.params['text'] as String?,
+            x: (action.params['x'] as num?)?.toDouble(),
+            y: (action.params['y'] as num?)?.toDouble(),
+            bounds: (action.params['bounds'] as List?)
+                ?.map((e) => (e as num).toInt())
+                .toList(),
+          );
+          result = used != null
+              ? 'Clicked via $used'
+              : 'Could not find "${action.params['text']}" to click';
           break;
 
         case 'type_on_screen':
@@ -158,6 +168,7 @@ class ActionHandler {
             appLauncher: _appLauncher,
             shizukuService: _shizuku,
             onProgress: onProgress,
+            onPlanUpdate: onPlanUpdate,
           );
           result = await _currentExecutor!.executeTask(goal);
           _currentExecutor = null;

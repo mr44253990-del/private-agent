@@ -1,0 +1,52 @@
+name: Android debug APK
+
+# Phase 1: builds a debug APK on every push to the Rakib Assistant branch
+# (and on manual dispatch) so each commit is verified. Release APKs stay
+# in android-release.yml (tag-triggered, debug-signed until a release
+# keystore is configured — see docs/PHASE2_RESEARCH.md / plan §14 K-10).
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "feature/rakib-assistant-v1"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Resolve dependencies
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze
+
+      - name: Run tests
+        run: flutter test
+
+      - name: Build debug APK
+        run: |
+          flutter build apk --debug
+          mkdir -p dist
+          cp build/app/outputs/flutter-apk/app-debug.apk dist/rakib-assistant-debug.apk
+          cd dist
+          sha256sum *.apk > SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rakib-assistant-android
+          path: dist/*

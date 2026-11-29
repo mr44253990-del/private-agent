@@ -48,5 +48,5 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: private-agent-android
+          name: rakib-assistant-android
           path: dist/*

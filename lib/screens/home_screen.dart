@@ -1,12 +1,18 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:developer' as developer;
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../config/app_themes.dart';
 import '../models/chat_message.dart';
+import '../models/task_plan.dart';
 import '../services/ai_service.dart';
 import '../services/action_handler.dart';
-import '../services/voice_service.dart';
+import '../services/app_log.dart';
+import '../services/avatar_state_service.dart';
+import '../services/task_history_logger.dart';
+import '../services/voice_engine.dart';
+import '../widgets/assistant_avatar.dart';
 import '../widgets/message_bubble.dart';
 import '../services/telegram_service.dart';
 import '../services/chat_history_service.dart';
@@ -28,9 +34,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final ScrollController _scrollController = ScrollController();
   final AiService _aiService = AiService();
   final ActionHandler _actionHandler = ActionHandler();
-  final VoiceService _voiceService = VoiceService();
   final NotificationService _notificationService = NotificationService();
   late final TelegramService _telegramService;
+  VoiceEngine? _voiceEngine;
+  VoiceSettings _voiceSettings = VoiceSettings();
+  TaskPlan? _currentPlan;
+  List<Map<String, dynamic>> _recentTasks = [];
+  AvatarStyle _avatarStyle = AvatarStyle.classic;
+  Color _avatarAccent = AppThemes.midnight.avatarAccent;
+  String? _avatarCustomImage;
 
   final List<ChatMessage> _messages = [];
   bool _isLoading = false;
@@ -58,14 +70,100 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _initServices() async {
+    await AppLog.load();
     await _aiService.init();
     await _notificationService.requestPermission();
-    await _voiceService.init();
+    _voiceSettings = await VoiceSettings.load();
+    _voiceEngine = VoiceEngine(_voiceSettings)
+      ..onTranscript = (text) => _sendMessage(text)
+      ..onEngineUnavailable = (reason) {
+        if (mounted) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text(reason)));
+        }
+      };
     await _telegramService.init();
+    _telegramService.onCancelTask = () => _actionHandler.cancelTask();
+    _telegramService.onVoiceToggle = (on) async {
+      _voiceSettings.handsFree = on;
+      await _voiceSettings.save();
+      if (on) {
+        await _voiceEngine?.startHandsFree();
+      } else {
+        await _voiceEngine?.stopHandsFree();
+      }
+      if (mounted) setState(() {});
+    };
+    _telegramService.onTokenInvalid = () {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Telegram bot token is invalid — polling stopped. Check Settings > Telegram.',
+            ),
+          ),
+        );
+      }
+    };
     await _actionHandler.shizuku.checkAvailability();
+    await _loadAvatarPrefs();
+    await _loadRecentTasks();
+    if (_voiceSettings.handsFree) {
+      await _voiceEngine?.startHandsFree();
+    }
 
     if (mounted) {
       setState(() {});
+    }
+  }
+
+  Future<void> _loadAvatarPrefs() async {
+    final prefs = await SharedPreferences.getInstance();
+    _avatarStyle = AvatarStyleLabel.fromId(prefs.getString('avatar_style'));
+    final colorValue = prefs.getInt('avatar_color');
+    if (colorValue != null) {
+      _avatarAccent = Color(colorValue);
+    } else {
+      _avatarAccent = AppThemes.byId(
+        prefs.getString('themeId'),
+      ).avatarAccent;
+    }
+    _avatarCustomImage = prefs.getString('avatar_custom_image_path');
+  }
+
+  Future<void> _loadRecentTasks() async {
+    final history = await TaskHistoryLogger.readHistory();
+    _recentTasks = history.reversed.take(3).toList();
+  }
+
+  /// Minimise to the floating avatar bubble (Phase 1 item (f)).
+  Future<void> _minimiseToBubble() async {
+    if (!await FlutterOverlayWindow.isPermissionGranted()) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Allow "Display over other apps" in Settings to use the floating bubble.',
+            ),
+          ),
+        );
+      }
+      return;
+    }
+    if (!await FlutterOverlayWindow.isActive()) {
+      await FlutterOverlayWindow.showOverlay(
+        enableDrag: true,
+        overlayTitle: 'Rakib Assistant',
+        overlayContent: 'Floating Assistant',
+        flag: OverlayFlag.focusPointer,
+        alignment: OverlayAlignment.centerRight,
+        visibility: NotificationVisibility.visibilitySecret,
+        positionGravity: PositionGravity.auto,
+        startPosition: const OverlayPosition(0, 200),
+        width: 72,
+        height: 72,
+      );
     }
   }
 
@@ -115,23 +213,44 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
     try {
       final isAgent = _mode == 'agent';
+      AvatarStateService.instance.set(
+        AvatarState.thinking,
+        status: 'Thinking…',
+      );
       final stream = _aiService
           .sendMessageStream(text.trim(), isAgentMode: isAgent)
           .timeout(
-            const Duration(seconds: 90),
+            const Duration(seconds: 120),
             onTimeout: (sink) {
               sink.addError(
                 TimeoutException(
-                  'The model did not return visible text within 90 seconds.',
+                  'The model did not return visible text within 120 seconds.',
                 ),
               );
               sink.close();
             },
           );
       String accumulated = '';
+      // Streaming TTS: feed chunks to the voice engine as they arrive so
+      // the reply starts speaking before the full text arrives. If the
+      // reply turns out to be an action JSON, stop feeding immediately.
+      final ttsController = StreamController<String>();
+      final handsFreeSpeaking = _voiceSettings.handsFree;
+      if (handsFreeSpeaking) {
+        unawaited(_voiceEngine?.speakStream(ttsController.stream));
+      }
+      var looksLikeAction = false;
 
       await for (final chunk in stream) {
         accumulated += chunk;
+        if (handsFreeSpeaking && !looksLikeAction) {
+          if (accumulated.trimLeft().startsWith('{')) {
+            looksLikeAction = true;
+            await _voiceEngine?.stopSpeaking();
+          } else {
+            ttsController.add(chunk);
+          }
+        }
         if (mounted) {
           setState(() {
             _messages[assistantIndex] = ChatMessage(
@@ -142,6 +261,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           _scrollToBottom();
         }
       }
+      await ttsController.close();
       await _saveSession();
 
       // Check if it's an action
@@ -159,8 +279,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         final result = await _actionHandler.execute(
           action,
           aiService: _aiService,
+          onPlanUpdate: (plan) {
+            if (mounted) {
+              setState(() => _currentPlan = plan);
+            }
+          },
           onProgress: (msg) {
-            developer.log('Task progress: $msg', name: 'Rakib Assistant');
+            AppLog.info('HomeScreen', 'Task progress', msg);
             _sendOverlayEvent('OVERLAY_PROGRESS', msg);
             if (mounted) {
               setState(() {
@@ -205,8 +330,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         }
         await _saveSession();
       } else {
-        // Plain text response, we already rendered it, just speak it
-        _voiceService.speak(accumulated);
+        // Plain text response. Hands-free already spoke it sentence by
+        // sentence while streaming; otherwise speak the full reply now
+        // (auto-voice is ON by default).
+        if (!handsFreeSpeaking) {
+          await _voiceEngine?.speak(accumulated);
+        }
+        _loadRecentTasks();
       }
     } catch (e) {
       if (mounted) {
@@ -295,25 +425,23 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     });
   }
 
+  /// Mic button is now a hands-free mute/unmute toggle (Phase 1 item (e)):
+  /// the mic stays open between turns while hands-free is on.
   Future<void> _toggleVoice() async {
-    if (_isListening) {
-      await _voiceService.stopListening();
-      setState(() => _isListening = false);
-      return;
+    final engine = _voiceEngine;
+    if (engine == null) return;
+    if (engine.isHandsFree) {
+      await engine.stopHandsFree();
+      _voiceSettings.handsFree = false;
+      await _voiceSettings.save();
+    } else {
+      _voiceSettings.handsFree = true;
+      await _voiceSettings.save();
+      await engine.startHandsFree();
     }
-
-    setState(() => _isListening = true);
-
-    await _voiceService.startListening(
-      onResult: (text) {
-        _sendMessage(text);
-      },
-      onDone: () {
-        if (mounted) {
-          setState(() => _isListening = false);
-        }
-      },
-    );
+    if (mounted) {
+      setState(() => _isListening = engine.isHandsFree);
+    }
   }
 
   void _startNewChat() {
@@ -349,7 +477,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _overlayHistoryTimer?.cancel();
     _textController.dispose();
     _scrollController.dispose();
-    _voiceService.dispose();
+    _voiceEngine?.dispose();
     _telegramService.dispose();
     super.dispose();
   }
@@ -484,7 +612,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ),
             children: [
               TextSpan(
-                text: 'Private',
+                text: 'Rakib',
                 style: TextStyle(
                   fontWeight: FontWeight.w900,
                   color: Theme.of(context).colorScheme.primary,
@@ -492,7 +620,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 ),
               ),
               const TextSpan(
-                text: 'Agent',
+                text: 'Assistant',
                 style: TextStyle(
                   fontWeight: FontWeight.w400,
                   letterSpacing: -0.5,
@@ -552,6 +680,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
           Column(
             children: [
+              // Hero: avatar + live status + quick actions (Phase 1 item (b))
+              _buildHeroHeader(isDark),
+
+              // Live task plan (Phase 1 item (g))
+              if (_currentPlan != null && _isLoading)
+                _buildPlanCard(isDark),
+
               // Pill selector switcher
               _buildModeSelector(isDark),
 
@@ -696,6 +831,152 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ],
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildHeroHeader(bool isDark) {
+    final svc = AvatarStateService.instance;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          child: Row(
+            children: [
+              LiveAssistantAvatar(
+                size: 56,
+                style: _avatarStyle,
+                accent: _avatarAccent,
+                customImagePath: _avatarCustomImage,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Rakib Assistant',
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    ValueListenableBuilder<String>(
+                      valueListenable: svc.statusText,
+                      builder: (_, status, __) => Text(
+                        status.isEmpty
+                            ? (_voiceSettings.handsFree
+                                  ? 'Listening… hands-free is on'
+                                  : 'Ready — tap the mic to talk')
+                            : status,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: isDark
+                              ? const Color(0xFF94A3B8)
+                              : const Color(0xFF64748B),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                icon: Icon(
+                  _voiceSettings.handsFree
+                      ? Icons.mic_rounded
+                      : Icons.mic_off_rounded,
+                  color: _voiceSettings.handsFree
+                      ? Theme.of(context).colorScheme.primary
+                      : null,
+                ),
+                tooltip: _voiceSettings.handsFree
+                    ? 'Hands-free ON — tap to mute'
+                    : 'Hands-free OFF — tap to listen',
+                onPressed: _toggleVoice,
+              ),
+              IconButton(
+                icon: const Icon(Icons.picture_in_picture_alt_rounded),
+                tooltip: 'Minimise to floating bubble',
+                onPressed: _minimiseToBubble,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPlanCard(bool isDark) {
+    final plan = _currentPlan!;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.list_alt_rounded, size: 16),
+                  const SizedBox(width: 6),
+                  const Text(
+                    'Task plan',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  const Spacer(),
+                  Text(
+                    '${(plan.progress * 100).round()}%',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              LinearProgressIndicator(
+                value: plan.progress,
+                borderRadius: BorderRadius.circular(4),
+              ),
+              const SizedBox(height: 8),
+              ...plan.steps.map(
+                (s) => Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Row(
+                    children: [
+                      Icon(
+                        s.status == PlanStepStatus.done
+                            ? Icons.check_circle_rounded
+                            : s.status == PlanStepStatus.failed
+                            ? Icons.error_rounded
+                            : s.status == PlanStepStatus.running
+                            ? Icons.autorenew_rounded
+                            : Icons.radio_button_unchecked_rounded,
+                        size: 16,
+                        color: s.status == PlanStepStatus.done
+                            ? Colors.green
+                            : s.status == PlanStepStatus.failed
+                            ? Colors.redAccent
+                            : null,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          s.description,
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: isDark
+                                ? const Color(0xFFCBD5E1)
+                                : const Color(0xFF475569),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -1191,6 +1472,54 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ),
             ),
             const SizedBox(height: 16),
+            if (_recentTasks.isNotEmpty) ...[
+              const SizedBox(height: 32),
+              const Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  'RECENT TASKS',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 1.5,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              ..._recentTasks.map(
+                (task) => InkWell(
+                  onTap: () => _sendMessage(
+                    (task['goal'] as String?) ?? '',
+                  ),
+                  borderRadius: BorderRadius.circular(12),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Row(
+                      children: [
+                        Icon(
+                          (task['status'] as String?) == 'Success'
+                              ? Icons.check_circle_rounded
+                              : Icons.history_rounded,
+                          size: 18,
+                          color: (task['status'] as String?) == 'Success'
+                              ? Colors.green
+                              : null,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            (task['goal'] as String?) ?? '',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 13.5),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
             SizedBox(
               height: 52,
               child: ListView.builder(
