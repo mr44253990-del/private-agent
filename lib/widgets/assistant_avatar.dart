@@ -208,7 +208,7 @@ class _FacePainter extends CustomPainter {
     required this.mouthOpen,
     required this.thinking,
     required this.orbit,
-  }) : super(repaint: Listenable.merge([blink, orbit, if (mouthOpen != null) mouthOpen!]));
+  }) : super(repaint: Listenable.merge([blink, orbit, if (mouthOpen != null) mouthOpen]));
 
   @override
   void paint(Canvas canvas, Size size) {
