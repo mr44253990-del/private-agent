@@ -623,10 +623,11 @@ Step ${step + 1}/${_aiService.maxSteps}. Look at the text dump and coordinates. 
           break;
 
         case 'done':
-          // ignore: dead_code — lastStepVerified is loop-carried: it is
-          // true on the first iteration (which is what the analyzer sees),
-          // but on later iterations it holds the previous step's
-          // verification result, so this branch is reachable.
+          // lastStepVerified is loop-carried: it is true on the first
+          // iteration (which is what the analyzer sees), but on later
+          // iterations it holds the previous step's verification result,
+          // so this branch is reachable.
+          // ignore: dead_code
           if (!lastStepVerified) {
             results.add('Model said done but the last step was not verified.');
             _report('Not done yet — the last step did not verify. Continuing.');
