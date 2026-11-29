@@ -1,9 +1,10 @@
 import 'dart:async';
 import 'dart:io';
+import 'package:archive/archive_io.dart';
 import 'package:http/http.dart' as http;
+import 'package:path/path.dart' as pth;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:vosk_flutter/vosk_flutter.dart';
 
 /// On-demand download manager for offline voice models (Phase 1 item (e)).
 /// Nothing is bundled in the APK: models download only when the user asks,
@@ -81,9 +82,10 @@ class VoiceModelManager {
 
   static Future<bool> isDownloaded(OfflineModel m) async {
     if (m.kind == 'vosk') {
-      // Vosk models are extracted by ModelLoader into app docs/models/<name>.
+      // Vosk models are extracted into app docs/models/<name>.
       final name = m.url.split('/').last.replaceAll('.zip', '');
-      return ModelLoader().isModelAlreadyLoaded(name);
+      final dir = await _voskModelsDir;
+      return Directory(pth.join(dir.path, name)).exists();
     }
     final path = await modelPath(m);
     final file = File(path);
@@ -101,9 +103,16 @@ class VoiceModelManager {
     if (await config.exists()) await config.delete();
   }
 
+  static Future<Directory> get _voskModelsDir async {
+    final docs = await getApplicationDocumentsDirectory();
+    final dir = Directory(pth.join(docs.path, 'models'));
+    if (!await dir.exists()) await dir.create(recursive: true);
+    return dir;
+  }
+
   /// Download with progress (0..1) and cancellation. Throws on failure.
-  /// Vosk models go through ModelLoader.loadFromNetwork (download + unzip
-  /// into app docs/models/<name>); progress is coarse (0 → 1) for those.
+  /// Vosk models are zip files: downloaded, then extracted into
+  /// app docs/models/<name> (the layout a Vosk plugin expects).
   static Future<void> download(
     OfflineModel m, {
     required void Function(double progress) onProgress,
@@ -111,9 +120,23 @@ class VoiceModelManager {
     bool wifiOnly = true,
   }) async {
     if (m.kind == 'vosk') {
-      onProgress(0.1);
-      await ModelLoader().loadFromNetwork(m.url);
-      onProgress(1.0);
+      final client = http.Client();
+      try {
+        final response = await client
+            .get(Uri.parse(m.url))
+            .timeout(const Duration(minutes: 10));
+        if (response.statusCode != 200) {
+          throw Exception('Download failed: HTTP ${response.statusCode}');
+        }
+        if (isCancelled()) throw Exception('Download cancelled');
+        onProgress(0.8);
+        final dir = await _voskModelsDir;
+        final archive = ZipDecoder().decodeBytes(response.bodyBytes);
+        extractArchiveToDisk(archive, dir.path);
+        onProgress(1.0);
+      } finally {
+        client.close();
+      }
       return;
     }
     final path = await modelPath(m);
@@ -168,10 +191,9 @@ class VoiceModelManager {
       for (final m in availableModels) {
         if (m.kind == 'vosk' && m.language == language) {
           final name = m.url.split('/').last.replaceAll('.zip', '');
-          final loader = ModelLoader();
-          if (await loader.isModelAlreadyLoaded(name)) {
-            return loader.modelPath(name);
-          }
+          final dir = await _voskModelsDir;
+          final modelDir = Directory(pth.join(dir.path, name));
+          if (await modelDir.exists()) return modelDir.path;
         }
       }
       return null;

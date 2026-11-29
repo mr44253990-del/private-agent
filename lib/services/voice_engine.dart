@@ -8,7 +8,6 @@ import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
-import 'package:vosk_flutter/vosk_flutter.dart';
 import 'package:flutter_piper_tts/flutter_piper_tts.dart';
 import '../services/avatar_state_service.dart';
 import '../services/secure_settings_service.dart';
@@ -21,8 +20,9 @@ import 'voice_model_manager.dart';
 /// user speech while TTS speaks stops TTS instantly.
 ///
 /// Engines (open-source first, cloud with free tier, system fallback):
-/// STT: Vosk (offline, on-demand model) / Groq Whisper / Deepgram /
-///      AssemblyAI / System (Google, labelled "not private").
+/// STT: Vosk (offline — PLUGIN NOT INSTALLED, see VoskSttEngine) /
+///      Groq Whisper / Deepgram / AssemblyAI / System (Google, labelled
+///      "not private").
 /// TTS: Piper (offline, on-demand voice) / ElevenLabs / Cartesia /
 ///      System (on-device flutter_tts).
 /// Edge-TTS was evaluated and NOT implemented: it has no stable public
@@ -195,43 +195,29 @@ class SystemSttEngine implements SttEngine {
   }
 }
 
-/// Vosk offline recogniser (streaming partials, on-device).
+/// Vosk offline recogniser — NOT INSTALLED in this build (honest fallback).
+///
+/// vosk_flutter 0.3.48 (last updated 2023) pins `http ^0.13.5` and
+/// `permission_handler ^10.2.0`, which conflict with this app's
+/// `http ^1.4.0` / `permission_handler ^11.4.0` — pub resolution fails.
+/// The model download manager (VoiceModelManager) still downloads and
+/// extracts Vosk models into app docs/models/<name>, so re-enabling Vosk
+/// later is a one-plugin change (add a maintained Vosk plugin and wire
+/// this class to it). Until then the engine reports unavailable and the
+/// VoiceEngine falls back to System STT with a visible label — never a
+/// silent downgrade. Cloud STT (Groq Whisper etc.) remains available.
 class VoskSttEngine implements SttEngine {
-  dynamic _recognizer;
-  dynamic _speechService;
-  StreamSubscription<dynamic>? _partialSub;
-  StreamSubscription<dynamic>? _resultSub;
-
   @override
   String get id => SttEngineId.vosk.name;
 
   @override
-  Future<bool> get isAvailable async {
-    final path = await VoiceModelManager.downloadedModelPath('vosk', 'en');
-    return path != null;
-  }
+  Future<bool> get isAvailable async => false;
 
   @override
   String get unavailableReason =>
-      'No Vosk model downloaded yet. Download one in Settings > Voice > Offline models.';
-
-  /// Downloads (if needed) and prepares the model for [language].
-  Future<String?> ensureModel(String language) async {
-    final model = VoiceModelManager.availableModels.firstWhere(
-      (m) => m.kind == 'vosk' && m.language == language,
-      orElse: () => VoiceModelManager.availableModels.first,
-    );
-    final loader = ModelLoader();
-    final name = model.url.split('/').last.replaceAll('.zip', '');
-    if (await loader.isModelAlreadyLoaded(name)) {
-      return loader.modelPath(name);
-    }
-    try {
-      return await loader.loadFromNetwork(model.url);
-    } catch (_) {
-      return null;
-    }
-  }
+      'Vosk is not installed in this build: vosk_flutter 0.3.48 pins old '
+      'http/permission_handler versions that conflict with the app. '
+      'Use Groq Whisper, Deepgram, AssemblyAI or System STT instead.';
 
   @override
   Future<void> start({
@@ -239,47 +225,11 @@ class VoskSttEngine implements SttEngine {
     required OnPartial onResult,
     required void Function() onSpeechStart,
   }) async {
-    final lang = locale.startsWith('bn') ? 'bn' : 'en';
-    final modelDir = await ensureModel(lang);
-    if (modelDir == null) throw Exception(unavailableReason);
-    final vosk = VoskFlutterPlugin.instance();
-    _recognizer = await vosk.createRecognizer(model: modelDir, sampleRate: 16000);
-    _speechService = await vosk.initSpeechService(_recognizer);
-    var notified = false;
-    _partialSub = _speechService.onPartial().listen((dynamic p) {
-      final text = _extractVoskText(p.toString(), partial: true);
-      if (text.isNotEmpty) {
-        if (!notified) {
-          notified = true;
-          onSpeechStart();
-        }
-        onResult(text, false);
-      }
-    });
-    _resultSub = _speechService.onResult().listen((dynamic r) {
-      final text = _extractVoskText(r.toString(), partial: false);
-      if (text.isNotEmpty) onResult(text, true);
-    });
-    await _speechService.start();
-  }
-
-  String _extractVoskText(String jsonStr, {required bool partial}) {
-    try {
-      final decoded = jsonDecode(jsonStr) as Map<String, dynamic>;
-      return (decoded[partial ? 'partial' : 'text'] as String? ?? '').trim();
-    } catch (_) {
-      return '';
-    }
+    throw Exception(unavailableReason);
   }
 
   @override
-  Future<void> stop() async {
-    await _partialSub?.cancel();
-    await _resultSub?.cancel();
-    try {
-      await _speechService?.stop();
-    } catch (_) {}
-  }
+  Future<void> stop() async {}
 }
 
 /// Cloud STT via a recorded WAV file: record with VAD silence detection,
