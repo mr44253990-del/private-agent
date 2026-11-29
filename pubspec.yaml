@@ -57,6 +57,12 @@ dependencies:
 dependency_overrides:
   flutter_overlay_window:
     path: ./local_plugins/flutter_overlay_window
+  # vosk_flutter 0.3.48 pins permission_handler ^10.2.0, but the app uses
+  # ^11.4.0. Forcing 11.4.0: vosk only uses the stable microphone
+  # permission request API. If the CI build shows an incompatibility,
+  # drop vosk_flutter and keep the documented fallback (see
+  # lib/services/voice_engine.dart).
+  permission_handler: ^11.4.0
 
 dev_dependencies:
   flutter_test:
