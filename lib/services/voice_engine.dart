@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:http/http.dart' as http;
@@ -293,16 +294,19 @@ class CloudSttEngine implements SttEngine {
     _recording = true;
     _lastLoud = DateTime.now();
     var notified = false;
-    _ampSub = _recorder.onAmplitude.listen((a) {
-      // Amplitude.current is dBFS (negative). Speech is roughly > -35 dB.
-      if (a.current > -35) {
-        _lastLoud = DateTime.now();
-        if (!notified) {
-          notified = true;
-          _onSpeechStart();
-        }
-      }
-    });
+    // record 7.x: amplitude arrives via onAmplitudeChanged(interval).
+    _ampSub = _recorder
+        .onAmplitudeChanged(const Duration(milliseconds: 100))
+        .listen((a) {
+          // Amplitude.current is dBFS (negative). Speech is roughly > -35 dB.
+          if (a.current > -35) {
+            _lastLoud = DateTime.now();
+            if (!notified) {
+              notified = true;
+              _onSpeechStart?.call();
+            }
+          }
+        });
     _silenceTimer = Timer.periodic(const Duration(milliseconds: 100), (_) async {
       if (!_recording) return;
       final silentFor = DateTime.now().difference(_lastLoud).inMilliseconds;
@@ -574,7 +578,7 @@ class CloudTtsEngine implements TtsEngine {
     sub = _player.onPlayerComplete.listen((_) {
       if (!done.isCompleted) done.complete();
     });
-    await _player.play(BytesSource(bytes));
+    await _player.play(BytesSource(Uint8List.fromList(bytes)));
     await done.future.timeout(
       Duration(seconds: 10 + text.length ~/ 8),
       onTimeout: () {},

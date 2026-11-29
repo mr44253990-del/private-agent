@@ -866,6 +866,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                 value: _voiceSettings.sttEngine,
                 decoration: _buildInputDecoration(
                   labelText: 'Speech recognition (STT)',
+                  hintText: 'Choose how speech is recognised',
                   prefixIcon: const Icon(Icons.mic_rounded, size: 18),
                 ),
                 items: SttEngineId.values
@@ -884,6 +885,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                 value: _voiceSettings.ttsEngine,
                 decoration: _buildInputDecoration(
                   labelText: 'Voice output (TTS)',
+                  hintText: 'Choose how replies are spoken',
                   prefixIcon: const Icon(Icons.volume_up_rounded, size: 18),
                 ),
                 items: TtsEngineId.values
@@ -902,6 +904,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                 value: _voiceSettings.language,
                 decoration: _buildInputDecoration(
                   labelText: 'Language',
+                  hintText: 'English or Bengali',
                   prefixIcon: const Icon(Icons.language_rounded, size: 18),
                 ),
                 items: const [
@@ -1556,11 +1559,16 @@ class _SettingsScreenState extends State<SettingsScreen>
       final status = _permissions[entry.key];
       final isGranted = status?.isGranted ?? false;
 
+      final statusText = isGranted
+          ? 'Granted'
+          : (status?.isDenied ?? true
+                ? 'Not granted'
+                : 'Denied permanently');
       return ListTile(
         leading: Icon(icons[entry.key]),
         title: Text(entry.key),
         subtitle: Text(
-          whyByName[entry.key] ?? '',
+          '${whyByName[entry.key] ?? ''} ($statusText)',
           style: const TextStyle(fontSize: 12),
         ),
         trailing: isGranted
@@ -1572,19 +1580,6 @@ class _SettingsScreenState extends State<SettingsScreen>
                 onPressed: () => _requestPermission(entry.key, entry.value),
                 child: const Text('Grant'),
               ),
-        subtitle: Text(
-          isGranted
-              ? 'Granted'
-              : (status?.isDenied ?? true
-                    ? 'Not granted'
-                    : 'Denied permanently'),
-          style: TextStyle(
-            color: isGranted
-                ? Theme.of(context).colorScheme.primary
-                : Colors.orange,
-            fontSize: 12,
-          ),
-        ),
       );
     }).toList();
 

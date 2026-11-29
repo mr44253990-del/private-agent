@@ -74,15 +74,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     await _aiService.init();
     await _notificationService.requestPermission();
     _voiceSettings = await VoiceSettings.load();
-    _voiceEngine = VoiceEngine(_voiceSettings)
-      ..onTranscript = (text) => _sendMessage(text)
-      ..onEngineUnavailable = (reason) {
-        if (mounted) {
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(SnackBar(content: Text(reason)));
-        }
-      };
+    _voiceEngine = VoiceEngine(_voiceSettings);
+    _voiceEngine!.onTranscript = (text) {
+      _sendMessage(text);
+    };
+    _voiceEngine!.onEngineUnavailable = (reason) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(reason)));
+      }
+    };
     await _telegramService.init();
     _telegramService.onCancelTask = () => _actionHandler.cancelTask();
     _telegramService.onVoiceToggle = (on) async {

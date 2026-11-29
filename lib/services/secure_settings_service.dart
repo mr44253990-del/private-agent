@@ -8,9 +8,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// flutter_secure_storage. On first run after upgrade, any legacy plaintext
 /// value is migrated into secure storage and the old key is deleted.
 class SecureSettingsService {
-  static const _storage = FlutterSecureStorage(
-    aOptions: AndroidOptions(encryptedSharedPreferences: true),
-  );
+  // Default Android storage for flutter_secure_storage is
+  // EncryptedSharedPreferences; no options needed.
+  static const _storage = FlutterSecureStorage();
 
   static const String apiKeyKey = 'api_key';
   static const String telegramBotTokenKey = 'telegram_bot_token';
