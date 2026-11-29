@@ -32,8 +32,12 @@ jobs:
       - name: Resolve dependencies
         run: flutter pub get
 
+      # --no-fatal-infos: the legacy codebase (and the vendored
+      # flutter_overlay_window plugin) carries ~139 info-level lints,
+      # mostly withOpacity deprecations. Errors and warnings are still
+      # fatal; only infos are tolerated until that cleanup is done.
       - name: Analyze
-        run: flutter analyze
+        run: flutter analyze --no-fatal-infos
 
       - name: Run tests
         run: flutter test
