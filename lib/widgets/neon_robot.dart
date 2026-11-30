@@ -211,13 +211,14 @@ class NeonRobotPainter extends CustomPainter {
       ..strokeCap = StrokeCap.round
       ..strokeWidth = 16;
     canvas.drawLine(const Offset(140, 136), const Offset(166, 102), armPaint);
-    // Open waving hand: palm + three fingers + thumb.
+    // Open waving hand: palm + three fingers + thumb (held high and
+    // clear of the head so the wave reads at small sizes).
     final handPaint = Paint()..color = const Color(0xFFEAF2FF);
-    canvas.drawCircle(const Offset(169, 97), 10, handPaint);
-    canvas.drawCircle(const Offset(160, 84), 4.5, handPaint);
-    canvas.drawCircle(const Offset(169, 81), 4.5, handPaint);
-    canvas.drawCircle(const Offset(178, 84), 4.5, handPaint);
-    canvas.drawCircle(const Offset(158, 97), 4, handPaint);
+    canvas.drawCircle(const Offset(174, 92), 11.5, handPaint);
+    canvas.drawCircle(const Offset(164, 77), 5.5, handPaint);
+    canvas.drawCircle(const Offset(174, 74), 5.5, handPaint);
+    canvas.drawCircle(const Offset(184, 77), 5.5, handPaint);
+    canvas.drawCircle(const Offset(161, 93), 4.5, handPaint);
 
     // --- Resting arm (viewer left): hangs down ---
     canvas.drawLine(
@@ -713,8 +714,8 @@ class _StarPainter extends CustomPainter {
     for (var i = 0; i < count; i++) {
       final x = rand.nextDouble() * size.width;
       final y = rand.nextDouble() * size.height;
-      final r = 0.6 + rand.nextDouble() * 1.4;
-      final a = 0.25 + rand.nextDouble() * 0.65;
+      final r = 0.7 + rand.nextDouble() * 1.5;
+      final a = 0.35 + rand.nextDouble() * 0.65;
       canvas.drawCircle(
         Offset(x, y),
         r,

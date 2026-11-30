@@ -866,6 +866,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return Scaffold(
       backgroundColor: const Color(0xFF05030D),
       appBar: AppBar(
+        systemOverlayStyle: SystemUiOverlayStyle.light,
         // Picture top bar: "Rakib" in purple gradient + "Assistant" in
         // white, sparkle, subtitle "I love developing apps ♡" with a
         // purple swash underline.
@@ -2046,7 +2047,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ),
             ),
           SizedBox(
-            height: 300,
+            height: 262,
             child: Stack(
               alignment: Alignment.center,
               children: [
@@ -2077,7 +2078,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           valueListenable:
                               AvatarStateService.instance.state,
                           builder: (_, state, __) =>
-                              NeonRobot(size: 185, state: state),
+                              NeonRobot(size: 162, state: state),
                         ),
                 ),
                 Positioned(
