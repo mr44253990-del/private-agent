@@ -2047,7 +2047,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ),
             ),
           SizedBox(
-            height: 262,
+            height: 246,
             child: Stack(
               alignment: Alignment.center,
               children: [
@@ -2078,7 +2078,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           valueListenable:
                               AvatarStateService.instance.state,
                           builder: (_, state, __) =>
-                              NeonRobot(size: 162, state: state),
+                              NeonRobot(size: 152, state: state),
                         ),
                 ),
                 Positioned(
@@ -2460,7 +2460,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       const Text(
                         'Hello, good ',
                         style: TextStyle(
-                          fontSize: 26,
+                          fontSize: 24,
                           fontWeight: FontWeight.w300,
                           color: Colors.white,
                           letterSpacing: -1.2,
@@ -2479,7 +2479,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           child: Text(
                             '$word.',
                             style: const TextStyle(
-                              fontSize: 26,
+                              fontSize: 24,
                               fontWeight: FontWeight.w400,
                               color: Colors.white,
                               letterSpacing: -1.2,
@@ -2491,7 +2491,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         const Text(
                           '.',
                           style: TextStyle(
-                            fontSize: 26,
+                            fontSize: 24,
                             fontWeight: FontWeight.w300,
                             color: Colors.white,
                             letterSpacing: -1.2,
@@ -2504,7 +2504,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   RichText(
                     text: const TextSpan(
                       style: TextStyle(
-                        fontSize: 27,
+                        fontSize: 25,
                         fontWeight: FontWeight.w800,
                         letterSpacing: -1.2,
                         height: 1.2,
