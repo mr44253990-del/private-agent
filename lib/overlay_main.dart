@@ -376,7 +376,7 @@ class _OverlayAppState extends State<OverlayApp> {
       if (_liveActive) {
         unawaited(
           _notificationService.showLiveSessionNotification(
-            model: controller.activeModel,
+            model: controller.activeModel ?? _liveSettings.model,
             status: m,
           ),
         );
@@ -412,7 +412,7 @@ class _OverlayAppState extends State<OverlayApp> {
           if (mounted) unawaited(_endLiveToBubble());
         };
         await _notificationService.showLiveSessionNotification(
-          model: controller.activeModel,
+          model: controller.activeModel ?? _liveSettings.model,
           status: 'Live — speak now',
         );
       }

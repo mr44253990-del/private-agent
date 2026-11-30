@@ -159,7 +159,7 @@ class NeonRobotPainter extends CustomPainter {
 
   NeonRobotPainter({required this.blink, this.mouthOpen})
     : super(
-        repaint: Listenable.merge([blink, if (mouthOpen != null) mouthOpen!]),
+        repaint: Listenable.merge([blink, if (mouthOpen != null) mouthOpen]),
       );
 
   @override

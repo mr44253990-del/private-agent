@@ -614,7 +614,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         if (_liveActive) {
           unawaited(
             _notificationService.showLiveSessionNotification(
-              model: controller.activeModel,
+              model: controller.activeModel ?? _liveSettings.model,
               status: m,
             ),
           );
@@ -649,7 +649,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           if (mounted) unawaited(_toggleLive());
         };
         await _notificationService.showLiveSessionNotification(
-          model: controller.activeModel,
+          model: controller.activeModel ?? _liveSettings.model,
           status: 'Live — speak now',
         );
       }
@@ -1109,11 +1109,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       const SizedBox(width: 10),
                       Text(
                         'Thinking...',
-                        style: TextStyle(
+                        style: const TextStyle(
                           fontSize: 12,
-                          color: isDark
-                              ? const Color(0xFF9E9BAC)
-                              : const Color(0xFF6C6A7C),
+                          color: Color(0xFF9E9BAC),
                           fontWeight: FontWeight.w500,
                         ),
                       ),
