@@ -2922,11 +2922,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             Expanded(
               child: Text(
                 label,
-                // Phase 5 fix (RunCloud): the picture's "Open YouTube
-                // and search for cats" pill truncated to "YouTu…" at
-                // font 12 with maxLines 2. Smaller text + 3 lines
-                // shows the full label.
-                maxLines: 3,
+                // Phase 5 fix (RunCloud round 2): the picture's "Open
+                // YouTube and search for cats" label wraps to 4 lines
+                // in a ~121dp pill ("Open" / "YouTube" / "and search
+                // for" / "cats") — maxLines 3 still cut it to
+                // "and sear…". 4 lines shows it in full.
+                maxLines: 4,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   fontSize: 11,
