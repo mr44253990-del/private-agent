@@ -267,7 +267,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       setState(() {
         _messages.add(ChatMessage(role: 'user', content: clean));
         _messages.add(
-          const ChatMessage(
+          ChatMessage(
             role: 'assistant',
             content: 'মনে রাখলাম। ✓',
           ),

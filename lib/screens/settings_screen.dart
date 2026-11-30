@@ -1022,7 +1022,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                 decoration: _buildInputDecoration(
                   labelText: 'System voice',
                   hintText: 'Device default voice',
-                  prefixIcon: const Icon(Icons.person_voice_rounded, size: 18),
+                  prefixIcon: const Icon(Icons.record_voice_over_rounded, size: 18),
                 ),
                 items: [
                   const DropdownMenuItem(
