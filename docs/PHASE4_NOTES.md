@@ -165,12 +165,81 @@ auto-retry on 404. Phase 1–3 tests still run unchanged.
   GitHub Actions (see below). `dart format --output=none` parsed
   all 11 changed Dart files cleanly (no syntax errors).
 - CI (debug workflow, `android-apk.yml`, branch added for v4):
-  _TBD — filled in after the run._
+  - Run **46375217370** (first push of `6c271d2`): **failed** at
+    Analyze — one warning, an unused `dart:typed_data` import in
+    `test/phase4_test.dart` (warnings are fatal under
+    `flutter analyze --no-fatal-infos`). Fixed by `e0ad169`.
+  - Run **46375393218** (push of `e0ad169`): **failed** at "Build
+    debug APK" — `MainActivity.kt:84:33 Unresolved reference
+    'BuildConfig'`. Root cause: AGP 9 does not generate
+    `BuildConfig` by default; the Phase 4 debug key hook is the
+    first code in the app to reference it. Fixed by `0402220`
+    (`buildFeatures { buildConfig = true }` in
+    `android/app/build.gradle.kts`).
+  - Run **46376493676** (push of `0402220`): **green** — Analyze ✓,
+    tests ✓ (incl. `test/phase4_test.dart`), debug APK built in
+    9m58s. Artifact `rakib-assistant-android`.
+- Debug APK (from run 46376493676, dual-ABI, x86_64-capable):
+  `~/workspace/exports/rakib-assistant-v4/run-46376493676/rakib-assistant-debug.apk`
+  — 172,643,952 B, SHA-256
+  `9a55809a486fa66c8a6e6827d3d1dee88a557b93c8015ee5005d73713b9c733e`
+  (matches CI's `SHA256SUMS.txt`).
 - Release APK (arm64-only, R8, via `android-release.yml`
-  `workflow_dispatch`): _TBD — filled in after the run._
+  `workflow_dispatch`, run **46377864627**): **green** —
+  `release-arm64` job in 11m18s (the `build` job is skipped on
+  `workflow_dispatch`; it is the tag-triggered universal build).
+  `~/workspace/exports/rakib-assistant-v4/run-46377864627/rakib-assistant-android-release-arm64/rakib-assistant-v2-arm64-release.apk`
+  — 61,125,040 B (~58.3 MB), SHA-256
+  `3a105bdec653fa412e29605ffbda6745e8b2c26b289d8838d9a6b3e8228d63d5`
+  (matches CI's `SHA256SUMS.txt`). arm64-only confirmed
+  (`lib/arm64-v8a/libapp.so` present, no x86_64 libs).
+  **Signing: debug-signed** — `apksigner verify --print-certs`:
+  Signer #1 `C=US, O=Android, CN=Android Debug`, SHA-256
+  `84c527217a3b09c3a978718a2ff6b6fe79d26f53afb59f52963a6d98a66230b3`.
+  No release keystore secret exists in the repo, so this APK will
+  NOT update over a release-signed install (same as Phase 1–3).
+  The debug APK is signed with a different ephemeral debug cert
+  (SHA-256 `b82b3ba0…`).
 - RunCloud smoke test (ONE short session, debug dual-ABI APK —
   the arm64-only release APK cannot run on the x86_64 emulator,
-  same as Phase 3): _TBD — filled in after the run._
+  same as Phase 3): session `164c7d84-9466-41b7-8a66-1124f8fe253e`,
+  Pixel Android 16, created 2026-11-30T08:00:32Z, released
+  08:03:44Z (~3.2 min, ~$0.06; balance $4.41 → $4.345).
+  - Install + launch: clean, **zero FATAL** in the log tail
+    (no `FATAL` / `AndroidRuntime` / crash lines).
+  - Onboarding: Welcome → Permissions (Mic, Display-over-other-apps
+    and Notifications already granted on the emulator; Screen
+    Control granted via system Accessibility settings, "Allow" on
+    the full-control dialog) → AI Setup. No API key was used:
+    "Local Server" provider needs no key, so Finish Setup completed
+    with it; home shows the expected "API not configured" banner
+    for the chat provider (not the Live provider).
+  - Home renders: slim robot avatar, four floating icons clear of
+    it, "Listening… Online", "Hello, good morning. How can I help
+    you?", suggestions, mic + send. No overflow.
+  - Settings renders (grouped sections incl. Voice & Live, hands-free
+    voice on, STT System, TTS System, ElevenLabs voice id
+    `21m00Tcm4TlvDq8ikWAM`, 700 ms auto-send). No overflow.
+  - **Bubble: appears.** Tapping the home minimise button
+    backgrounded the app to the launcher and the slim glassy
+    56px robot bubble showed at the right edge
+    (`shot-15-bubble.png`).
+  - **Bubble drag + edge half-hide: PROVEN on the emulator.**
+    A fast swipe from the bubble (right edge) to the left edge
+    moved it across the screen and it settled **half-hidden at
+    the left edge — only the 16 dp sliver with a chevron visible**
+    (`shot-16-bubble-dragged.png`). This is exactly the Phase 4
+    behaviour (fling → nearest edge → half-hide).
+  - Screenshots (all in
+    `~/workspace/exports/rakib-assistant-v4/run-46376493676/`):
+    `shot-01-launch.png` (onboarding), `shot-02-permissions.png`,
+    `shot-03-a11y.png` … `shot-07-back.png` (all permissions
+    green), `shot-08-aisetup.png` (key-required error),
+    `shot-10-providers.png` (Ollama/Local Server), `shot-11-home.png`
+    (validating), `shot-12-home2.png` (home), `shot-13-settings.png`,
+    `shot-14-settings2.png` (Voice & Live), `shot-15-bubble.png`
+    (bubble at right edge), `shot-16-bubble-dragged.png` (bubble
+    half-hidden at left edge).
 
 ## 6. Not done / not tested
 
@@ -184,4 +253,6 @@ auto-retry on 404. Phase 1–3 tests still run unchanged.
   secret in the repo) — the release APK will NOT update over the
   Phase 1/2 install; uninstall first (same as Phase 1–3).
 - Bubble drag on a real phone / real finger still needs Rakibul's
-  phone; the emulator drag attempt is recorded in §5.
+  phone; the emulator drag + half-hide is proven in §5, but a real
+  finger drag (and tap-the-sliver to restore) has not been tried
+  on hardware.
