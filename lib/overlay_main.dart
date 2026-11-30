@@ -16,6 +16,7 @@ import 'services/avatar_state_service.dart';
 import 'services/bubble_physics.dart';
 import 'services/live_settings.dart';
 import 'services/live_voice_controller.dart';
+import 'services/notification_service.dart';
 import 'services/task_executor.dart';
 import 'services/screen_automation_service.dart';
 import 'services/app_launcher_service.dart';
@@ -25,6 +26,7 @@ import 'services/voice_engine.dart';
 import 'widgets/assistant_avatar.dart';
 import 'widgets/live_waveform.dart';
 import 'widgets/message_bubble.dart';
+import 'widgets/neon_robot.dart';
 
 class OverlayApp extends StatefulWidget {
   const OverlayApp({super.key});
@@ -62,6 +64,10 @@ class _OverlayAppState extends State<OverlayApp> {
   String _liveError = '';
   String _livePartial = '';
   final List<String> _liveLines = [];
+  // Phase 4 notifications: the overlay isolate shows the same ongoing
+  // live-session notification as Home (same id, so it replaces
+  // Home's — one live notification, never two).
+  final NotificationService _notificationService = NotificationService();
 
   late final AiService _aiService;
   late final ScreenAutomationService _screenService;
@@ -365,6 +371,16 @@ class _OverlayAppState extends State<OverlayApp> {
           _liveError = 'Live disconnected. Tap Retry to reconnect.';
         }
       });
+      // Phase 4 notifications: keep the live notification's status
+      // in step (no-op while not yet live).
+      if (_liveActive) {
+        unawaited(
+          _notificationService.showLiveSessionNotification(
+            model: controller.activeModel,
+            status: m,
+          ),
+        );
+      }
     };
     controller.onError = (m) {
       if (!mounted) return;
@@ -389,6 +405,16 @@ class _OverlayAppState extends State<OverlayApp> {
           _liveConnecting = false;
           _liveError = '';
         });
+        // Phase 4 notifications: ongoing live-session notification
+        // (model + status, End button). The End action routes back
+        // here through the service's static callback.
+        NotificationService.onEndLiveRequested = () {
+          if (mounted) unawaited(_endLiveToBubble());
+        };
+        await _notificationService.showLiveSessionNotification(
+          model: controller.activeModel,
+          status: 'Live — speak now',
+        );
       }
     } catch (e) {
       if (mounted) {
@@ -404,6 +430,10 @@ class _OverlayAppState extends State<OverlayApp> {
   Future<void> _stopLive() async {
     await _liveController?.stop();
     _liveController = null;
+    // Phase 4 notifications: the live-session notification ends with
+    // the session.
+    await _notificationService.cancelLiveSessionNotification();
+    NotificationService.onEndLiveRequested = null;
     if (mounted) {
       setState(() {
         _liveActive = false;
@@ -1039,6 +1069,10 @@ class _OverlayAppState extends State<OverlayApp> {
       // behind it; red means it is connecting. When half-hidden after
       // a drag, a small chevron on the visible sliver invites a tap
       // to bring the bubble back.
+      // Phase 4 (home redesign): the bubble is the same neon robot
+      // face from the reference picture — small robot face in a
+      // glassy dark tile with a purple glow border. A custom user
+      // photo still wins if one is set.
       return GestureDetector(
         onTap: _onBubbleTap,
         child: SizedBox.expand(
@@ -1051,16 +1085,16 @@ class _OverlayAppState extends State<OverlayApp> {
                   gradient: const LinearGradient(
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
-                    colors: [Color(0xE62A1B52), Color(0xE61B1533)],
+                    colors: [Color(0xE61A1030), Color(0xE60D0724)],
                   ),
                   border: Border.all(
-                    color: const Color(0xFF7C3AED).withOpacity(0.65),
+                    color: const Color(0xFFA855F7).withOpacity(0.8),
                     width: 1.5,
                   ),
                   boxShadow: [
                     BoxShadow(
-                      color: const Color(0xFF7C3AED).withOpacity(0.45),
-                      blurRadius: 12,
+                      color: const Color(0xFFA855F7).withOpacity(0.55),
+                      blurRadius: 14,
                       offset: const Offset(0, 3),
                     ),
                   ],
@@ -1068,12 +1102,14 @@ class _OverlayAppState extends State<OverlayApp> {
               ),
               Padding(
                 padding: const EdgeInsets.all(4),
-                child: LiveAssistantAvatar(
-                  size: 48,
-                  style: _avatarStyle,
-                  accent: _avatarAccent,
-                  customImagePath: _avatarCustomImage,
-                ),
+                child: _avatarCustomImage != null
+                    ? LiveAssistantAvatar(
+                        size: 48,
+                        style: _avatarStyle,
+                        accent: _avatarAccent,
+                        customImagePath: _avatarCustomImage,
+                      )
+                    : const NeonRobotFace(size: 48),
               ),
               if (_bubbleHalfHidden)
                 Positioned(

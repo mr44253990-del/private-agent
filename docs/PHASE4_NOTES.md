@@ -1,4 +1,4 @@
-# Rakib Assistant Phase 4 — Correct Live config + debug key hook + bubble physics (2026-11-30)
+# Rakib Assistant Phase 4 — Correct Live config + debug key hook + bubble physics + neon home redesign + notifications (2026-11-30)
 
 Branch: `feature/rakib-assistant-v4` (off `feature/rakib-assistant-v3` `ea73270`).
 No secrets/keys/keystores in git. Package unchanged
@@ -101,8 +101,10 @@ How it is locked down:
 
 ## 3. Bubble physics + size (Task C)
 
-Visual design is **unchanged** (Phase 3 slim glassy style — the user
-will send a picture later if they want a redesign).
+The Phase 3 slim glassy style was kept for the physics work; then
+Rakibul sent the reference picture (2026-11-30 14:14,
+`~/workspace/user/files/1000110714_0_3lit.png`) and the bubble was
+restyled to match it — see §4. Physics below is unchanged.
 
 - **Size**: bubble 64px → **56px** everywhere (initial `showOverlay`
   in Settings was already 56; `_minimiseToBubble` now resizes to
@@ -147,23 +149,135 @@ will send a picture later if they want a redesign).
 - Physics is proven by the unit tests (`test/phase4_test.dart`:
   nearest edge, half-hide targets leaving exactly the 16 dp sliver,
   layout-x round-trip, fling travel, settle targets).
-- On-device drag proof was attempted on RunCloud (see §5): `adb
+- On-device drag proof was attempted on RunCloud (see §7): `adb
   input swipe` over the overlay — result recorded there, honestly.
 
-## 4. Kept working (no regressions intended)
+## 4. Home redesign — dark neon Jarvis (reference picture, 2026-11-30)
+
+Rakibul sent the design picture and said to do the complete work.
+The picture (`~/workspace/user/files/1000110714_0_3lit.png`): dark
+neon Jarvis home — deep black/purple-blue background with stars and
+glowing purple orbital rings, "RakibAssistant" top bar with the
+subtitle "I love developing apps ♡", dark-glass profile card with a
+neon border, glowing purple "Agent >" pill, a cute 3D-style white/blue
+robot (dark face-screen, cyan happy eyes, yellow antenna ball, glowing
+"R" on its chest, waving hand, glowing platform, orbit rings), four
+floating glass app tiles, the greeting with the time-of-day word in
+purple, a dark-glass Suggestions card, and a bottom bar with a big
+glowing mic button, a "Listening..." pill with a waveform, and a
+glowing send button.
+
+What was built (`lib/widgets/neon_robot.dart` + `lib/screens/home_screen.dart`):
+
+- **Home is always the dark neon look** — the picture is the design,
+  so `build()` forces the dark palette regardless of the app theme
+  setting. Other screens still follow the theme.
+- **Robot**: new custom-painted `NeonRobot` (full body: antenna +
+  yellow ball, white/blue head, dark face-screen, cyan happy-arc
+  eyes + smile, glowing blue ear rings, body with a glowing cyan "R",
+  one arm raised waving, glowing platform, purple orbit rings) and
+  `NeonRobotFace` (head only). Animated: gentle bob + blink; while
+  speaking the smile becomes an opening mouth. Pure Flutter, no
+  image assets, so the APK stays small. A custom user photo still
+  wins if one is set (Settings > Assistant Avatar).
+- **Background**: seeded starfield (`NeonStarfield`, fixed seed so
+  the sky never flickers) + purple/blue nebula glows.
+- **Top bar**: "Rakib" in a purple gradient + "Assistant" in white
+  + sparkle, subtitle "I love developing apps ♡" with a purple swash
+  underline (`SwashUnderline`); menu / new-chat (dark glass tile) /
+  settings icons in the corners.
+- **Profile card**: dark glass with a neon blue→purple gradient
+  border + glow, robot face in a ring with a green online dot,
+  "Rakib Assistant ✓", "● Online · Ready to help" (the live status
+  text replaces "Ready to help" while a session is active), three
+  icons right with dividers — live voice, hands-free mic, minimise
+  to bubble (same three actions as before).
+- **Agent pill**: glowing purple gradient + robot icon + "Agent" +
+  ">" chevron, with two tilted orbit rings (`OrbitRing`) around it.
+  Relay-mode chip unchanged below it.
+- **Centre stage**: taller (300 dp), robot ~185 px with the
+  zero-gravity drift kept, orbit rings, four floating **glass** tiles
+  (globe blue, YouTube red, search indigo, contacts teal) — same
+  four actions as before.
+- **Greeting**: "Hello, good \<word\>." with the time-of-day word in
+  a purple gradient — `neonTimeOfDayWord(DateTime.now())`: morning
+  05–11, afternoon 12–16, evening 17–21, night → just "Hello."
+  (pure function, unit-tested). "How can I help you?" bold, "I help
+  you?" in purple + swash underline.
+- **Suggestions card**: dark glass, lightbulb + "Suggestions" +
+  "See all →" (toggles to show all four suggestions), two picture
+  pills — "Open YouTube and search for cats" (red YouTube icon) and
+  "Call Mom" (phone icon). Tapping a pill runs it, as before.
+  Recent tasks still list below the card.
+- **Bottom bar**: one dark glass rounded bar — big glowing purple
+  mic button, centre pill with the text field ("Listening..." +
+  live waveform while hands-free is on, else "Type a command..."),
+  glowing purple send button. Same behaviour (mic toggles
+  hands-free, send sends, disabled while live/loading).
+- **Bubble visual**: restyled to the same robot — `NeonRobotFace`
+  in a glassy dark tile with a purple glow border
+  (`lib/overlay_main.dart`, bubble branch). 56 px and all Phase 4
+  physics unchanged (edge half-hide, fling, chevron restore).
+  A custom user photo still wins if one is set.
+
+## 5. Notifications — richer and smarter
+
+`lib/services/notification_service.dart` rewritten; wiring in
+`lib/screens/home_screen.dart` and `lib/overlay_main.dart`.
+
+- **Channels** (stable ids — never rename one, users may have
+  tuned them): `live_session_channel` "Live Sessions",
+  `listening_channel` "Listening", `task_completion_channel`
+  "Task Completions" (kept from Phase 1–3, same id).
+- **Live session**: an **ongoing** notification (high importance,
+  `onlyAlertOnce` so status updates don't re-alert) showing the
+  model actually in use + live status, with an **End** button.
+  Shown when a live session starts (Home and the overlay isolate
+  both use the same notification id, so there is ever only one),
+  updated in place when the status changes, cancelled when the
+  session ends. The End button routes back to the session owner
+  through the static `NotificationService.onEndLiveRequested`
+  callback (Home ends its session; the overlay ends its session
+  and returns to the bubble). Tapping the notification body opens
+  the app. Honest note: this is an ongoing notification, not a
+  native Android foreground *service* — the live session itself
+  still runs in the app/overlay isolate.
+- **Listening / hands-free**: an ongoing **low-importance**
+  "Rakib Assistant is listening" status notification while
+  hands-free is on (shown at launch if hands-free was already on,
+  on toggle, and on the Telegram voice toggle); cancelled when
+  hands-free turns off.
+- **Task / action completions**: the existing task-completion
+  notifications are unchanged in behaviour, now grouped
+  (`groupKey: rakib_assistant_tasks`) on the same channel; new
+  `showActionCompleteNotification` fires when a **live-session
+  action finishes** (Home `onRelayAction`).
+- **Android 16**: `POST_NOTIFICATIONS` is declared in the manifest
+  and requested at runtime (onboarding already asks; the service
+  also requests before every show and no-ops gracefully if denied).
+  `flutter_local_notifications ^18` supports Android 16. App icon
+  (`@mipmap/ic_launcher`) is the small icon on every channel.
+
+## 6. Kept working (no regressions intended)
 
 Voice persistence, relay mode, background browser, system prompt,
 grouped Settings, per-chat memory, actions pipeline, bubble
 tap-to-Live compact screen, Test Connection honest errors +
 auto-retry on 404. Phase 1–3 tests still run unchanged.
 
-## 5. Test results
+## 7. Test results
 
 - Local: `flutter pub get` / `flutter test` could **not** run on
   this machine — the installed Flutter 3.35.7 ships Dart 3.9.2 and
   the pubspec requires SDK `^3.10.3`. All verification ran in
   GitHub Actions (see below). `dart format --output=none` parsed
-  all 11 changed Dart files cleanly (no syntax errors).
+  all changed Dart files cleanly (no syntax errors). New tests:
+  `test/phase4_home_test.dart` — greeting-word boundaries, neon
+  robot/face/swash/orbit/starfield widget builds, notification
+  channel ids + ongoing ids.
+- Home redesign + notifications round (new commits, after the
+  first green release): _TBD — CI run + release run + RunCloud
+  re-test with the new home screenshot, filled in after the run._
 - CI (debug workflow, `android-apk.yml`, branch added for v4):
   - Run **46375217370** (first push of `6c271d2`): **failed** at
     Analyze — one warning, an unused `dart:typed_data` import in
@@ -241,7 +355,7 @@ auto-retry on 404. Phase 1–3 tests still run unchanged.
     (bubble at right edge), `shot-16-bubble-dragged.png` (bubble
     half-hidden at left edge).
 
-## 6. Not done / not tested
+## 8. Not done / not tested
 
 - **Real-key Live test: NOT done here — that is the coordinator's
   job** (debug hook in §2 + the adb command above). No real key was
@@ -253,6 +367,12 @@ auto-retry on 404. Phase 1–3 tests still run unchanged.
   secret in the repo) — the release APK will NOT update over the
   Phase 1/2 install; uninstall first (same as Phase 1–3).
 - Bubble drag on a real phone / real finger still needs Rakibul's
-  phone; the emulator drag + half-hide is proven in §5, but a real
+  phone; the emulator drag + half-hide is proven in §7, but a real
   finger drag (and tap-the-sliver to restore) has not been tried
   on hardware.
+- **Notifications**: Rakibul's message about notifications trailed
+  off ("আর ..." — cut off), so the sensible core in §5 was built
+  (live-session notification with End, listening status, task/action
+  completions, grouped channels, Android 16). If he wants more —
+  e.g. different sounds, per-task progress, quiet hours — he can
+  say so and it will be added.

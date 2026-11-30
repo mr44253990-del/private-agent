@@ -20,6 +20,7 @@ import '../services/voice_engine.dart';
 import '../widgets/assistant_avatar.dart';
 import '../widgets/live_waveform.dart';
 import '../widgets/message_bubble.dart';
+import '../widgets/neon_robot.dart';
 import '../widgets/zero_gravity_float.dart';
 import '../services/telegram_service.dart';
 import '../services/chat_history_service.dart';
@@ -83,6 +84,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   AppLifecycleState _appLifecycleState = AppLifecycleState.resumed;
   Timer? _overlayHistoryTimer;
 
+  // Phase 4 home redesign: "See all" expands the Suggestions card to
+  // show every suggestion pill (default: the two from the picture).
+  bool _showAllSuggestions = false;
+
   @override
   void initState() {
     super.initState();
@@ -117,8 +122,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       await _voiceSettings.save();
       if (on) {
         await _voiceEngine?.startHandsFree();
+        await _notificationService.showListeningNotification();
       } else {
         await _voiceEngine?.stopHandsFree();
+        await _notificationService.cancelListeningNotification();
       }
       if (mounted) setState(() {});
     };
@@ -140,6 +147,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     await _browser.load();
     if (_voiceSettings.handsFree) {
       await _voiceEngine?.startHandsFree();
+      // Phase 4 notifications: hands-free was already on at launch,
+      // so the listening status notification comes back too.
+      await _notificationService.showListeningNotification();
     }
     // Phase 2 audit: _isListening was never set here, so the mic button
     // showed "off" on launch even though hands-free was actually on.
@@ -536,6 +546,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Future<void> _toggleLive() async {
     if (_liveActive) {
       await _liveController?.stop();
+      // Phase 4 notifications: the live-session notification ends with
+      // the session.
+      await _notificationService.cancelLiveSessionNotification();
+      NotificationService.onEndLiveRequested = null;
       setState(() {
         _liveActive = false;
         _liveConnecting = false;
@@ -583,9 +597,29 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         );
       });
       _scrollToBottom();
+      // Phase 4 notifications: every live action that finishes gets a
+      // short completion notification (same Task Completions channel
+      // family as task completion, separate title so it is distinct).
+      unawaited(
+        _notificationService.showActionCompleteNotification(
+          'Action completed',
+          'Live action $name: $result',
+        ),
+      );
     };
     controller.onStatus = (m) {
-      if (mounted) setState(() => _liveStatus = m);
+      if (mounted) {
+        setState(() => _liveStatus = m);
+        // Keep the ongoing live notification's status in step.
+        if (_liveActive) {
+          unawaited(
+            _notificationService.showLiveSessionNotification(
+              model: controller.activeModel,
+              status: m,
+            ),
+          );
+        }
+      }
     };
     controller.onError = (m) {
       if (mounted) {
@@ -608,6 +642,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           _liveActive = true;
           _liveConnecting = false;
         });
+        // Phase 4 notifications: ongoing live-session notification
+        // (model + status, End button). The End action routes back
+        // here through the service's static callback.
+        NotificationService.onEndLiveRequested = () {
+          if (mounted) unawaited(_toggleLive());
+        };
+        await _notificationService.showLiveSessionNotification(
+          model: controller.activeModel,
+          status: 'Live — speak now',
+        );
       }
     } catch (e) {
       if (mounted) {
@@ -642,10 +686,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       await engine.stopHandsFree();
       _voiceSettings.handsFree = false;
       await _voiceSettings.save();
+      // Phase 4 notifications: listening status notification ends
+      // with hands-free.
+      await _notificationService.cancelListeningNotification();
     } else {
       _voiceSettings.handsFree = true;
       await _voiceSettings.save();
       await engine.startHandsFree();
+      // Phase 4 notifications: ongoing "Listening" status while
+      // hands-free is on.
+      await _notificationService.showListeningNotification();
     }
     if (mounted) {
       setState(() => _isListening = engine.isHandsFree);
@@ -807,56 +857,101 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    // Phase 4 home redesign: the home is ALWAYS the dark neon Jarvis
+    // look from Rakibul's reference picture (deep black/purple, stars,
+    // neon glows), regardless of the app theme setting — the picture
+    // is the design. Other screens still follow the theme.
+    const isDark = true;
 
     return Scaffold(
-      backgroundColor: isDark
-          ? const Color(0xFF0C0A15)
-          : const Color(0xFFFFFFFF),
+      backgroundColor: const Color(0xFF05030D),
       appBar: AppBar(
-        title: RichText(
-          text: TextSpan(
-            style: TextStyle(
-              fontSize: 20,
-              color: isDark ? Colors.white : const Color(0xFF1E293B),
+        // Picture top bar: "Rakib" in purple gradient + "Assistant" in
+        // white, sparkle, subtitle "I love developing apps ♡" with a
+        // purple swash underline.
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ShaderMask(
+                  shaderCallback: (bounds) => const LinearGradient(
+                    colors: [Color(0xFFC084FC), Color(0xFF7C3AED)],
+                  ).createShader(bounds),
+                  child: const Text(
+                    'Rakib',
+                    style: TextStyle(
+                      fontSize: 21,
+                      fontWeight: FontWeight.w900,
+                      color: Colors.white,
+                      letterSpacing: -0.5,
+                    ),
+                  ),
+                ),
+                const Text(
+                  'Assistant',
+                  style: TextStyle(
+                    fontSize: 21,
+                    fontWeight: FontWeight.w400,
+                    color: Colors.white,
+                    letterSpacing: -0.5,
+                  ),
+                ),
+                const SizedBox(width: 3),
+                const Icon(
+                  Icons.auto_awesome_rounded,
+                  size: 15,
+                  color: Color(0xFFC084FC),
+                ),
+              ],
             ),
-            children: [
-              TextSpan(
-                text: 'Rakib',
-                style: TextStyle(
-                  fontWeight: FontWeight.w900,
-                  color: Theme.of(context).colorScheme.primary,
-                  letterSpacing: -0.5,
-                ),
+            const SizedBox(height: 1),
+            const Text(
+              'I love developing apps ♡',
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w500,
+                color: Color(0xFF9E9BAC),
               ),
-              const TextSpan(
-                text: 'Assistant',
-                style: TextStyle(
-                  fontWeight: FontWeight.w400,
-                  letterSpacing: -0.5,
-                ),
-              ),
-            ],
-          ),
+            ),
+            const SizedBox(height: 2),
+            const SwashUnderline(width: 78),
+          ],
         ),
         backgroundColor: Colors.transparent,
         scrolledUnderElevation: 0,
         leading: Builder(
           builder: (context) => IconButton(
-            icon: const Icon(Icons.menu_rounded),
+            icon: const Icon(Icons.menu_rounded, color: Colors.white),
             tooltip: 'Menu',
             onPressed: () => Scaffold.of(context).openDrawer(),
           ),
         ),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.add_comment_outlined),
-            tooltip: 'New chat',
-            onPressed: _isLoading ? null : _startNewChat,
+          Container(
+            margin: const EdgeInsets.only(right: 8),
+            decoration: BoxDecoration(
+              color: Colors.white.withOpacity(0.07),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Colors.white.withOpacity(0.14)),
+            ),
+            child: IconButton(
+              icon: const Icon(
+                Icons.add_comment_outlined,
+                color: Colors.white,
+                size: 20,
+              ),
+              tooltip: 'New chat',
+              onPressed: _isLoading ? null : _startNewChat,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+            ),
           ),
           // Settings Action
           IconButton(
-            icon: const Icon(Icons.settings_rounded),
+            icon: const Icon(Icons.settings_rounded, color: Colors.white),
             onPressed: () async {
               await Navigator.push(
                 context,
@@ -913,7 +1008,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               if (_currentPlan != null && _isLoading)
                 _buildPlanCard(isDark),
 
-              // API key warning banner
+              // API key warning banner (dark glass, Phase 4 home).
               if (!_aiService.isConfigured)
                 Container(
                   margin: const EdgeInsets.symmetric(
@@ -925,10 +1020,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     vertical: 10,
                   ),
                   decoration: BoxDecoration(
-                    color: Colors.orangeAccent.withOpacity(0.15),
+                    color: const Color(0xFF2A1B0A).withOpacity(0.85),
                     borderRadius: BorderRadius.circular(16),
                     border: Border.all(
-                      color: Colors.orangeAccent.withOpacity(0.3),
+                      color: Colors.orangeAccent.withOpacity(0.45),
                     ),
                   ),
                   child: Row(
@@ -944,6 +1039,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           style: TextStyle(
                             fontSize: 12.5,
                             fontWeight: FontWeight.w600,
+                            color: Colors.white,
                           ),
                         ),
                       ),
@@ -963,7 +1059,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           );
                           if (mounted) setState(() {});
                         },
-                        child: const Text('Configure'),
+                        child: const Text(
+                          'Configure',
+                          style: TextStyle(color: Color(0xFFFB923C)),
+                        ),
                       ),
                     ],
                   ),
@@ -1217,127 +1316,202 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// Jarvis-style profile card (Phase 2 design reference):
   /// avatar + "Rakib Assistant — Always with you…" + Online pill,
   /// plus hands-free mic, Live voice and minimise-to-bubble buttons.
+  /// Phase 4 home redesign — profile card from the reference picture:
+  /// dark glass rounded card with a neon blue/purple border, small robot
+  /// avatar left, "Rakib Assistant ✓", "● Online · Ready to help" in
+  /// green, three icons right (live voice, mic, minimise) with dividers.
   Widget _buildHeroHeader(bool isDark) {
     final svc = AvatarStateService.instance;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        padding: const EdgeInsets.all(1.2),
         decoration: BoxDecoration(
-          gradient: LinearGradient(
-            colors: isDark
-                ? [const Color(0xFF1B1533), const Color(0xFF241B4D)]
-                : [const Color(0xFFF3EFFF), const Color(0xFFE9E4FF)],
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFF60A5FA), Color(0xFF7C3AED), Color(0xFFA855F7)],
           ),
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: const Color(0xFF7C3AED).withOpacity(0.35),
-          ),
-        ),
-        child: Row(
-          children: [
-            LiveAssistantAvatar(
-              size: 40,
-              style: _avatarStyle,
-              accent: _avatarAccent,
-              customImagePath: _avatarCustomImage,
+          borderRadius: BorderRadius.circular(22),
+          boxShadow: [
+            BoxShadow(
+              color: const Color(0xFF7C3AED).withOpacity(0.45),
+              blurRadius: 18,
+              offset: const Offset(0, 4),
             ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+          ],
+        ),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFF14102B), Color(0xFF1E1445)],
+            ),
+            borderRadius: BorderRadius.circular(21),
+          ),
+          child: Row(
+            children: [
+              // Small robot avatar in a ring, with a green online dot.
+              Stack(
+                clipBehavior: Clip.none,
                 children: [
-                  Row(
-                    children: [
-                      const Flexible(
-                        child: Text(
-                          'Rakib Assistant',
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w800,
-                          ),
+                  Container(
+                    padding: const EdgeInsets.all(2),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: const Color(0xFF7C3AED).withOpacity(0.7),
+                        width: 1.5,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: const Color(0xFF7C3AED).withOpacity(0.4),
+                          blurRadius: 10,
                         ),
-                      ),
-                      const SizedBox(width: 4),
-                      const Icon(
-                        Icons.verified_rounded,
-                        size: 18,
-                        color: Colors.blueAccent,
-                      ),
-                    ],
+                      ],
+                    ),
+                    child: _avatarCustomImage != null
+                        ? LiveAssistantAvatar(
+                            size: 42,
+                            style: _avatarStyle,
+                            accent: _avatarAccent,
+                            customImagePath: _avatarCustomImage,
+                          )
+                        : const NeonRobotFace(size: 42),
                   ),
-                  Row(
-                    children: [
-                      ValueListenableBuilder<String>(
-                        valueListenable: svc.statusText,
-                        builder: (_, status, __) => Flexible(
-                          child: Text(
-                            status.isEmpty
-                                ? (_voiceSettings.handsFree
-                                      ? 'Always with you… 💜 Listening'
-                                      : 'Always with you… 💜')
-                                : status,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              color: isDark
-                                  ? const Color(0xFF94A3B8)
-                                  : const Color(0xFF64748B),
-                            ),
-                          ),
+                  Positioned(
+                    right: 0,
+                    bottom: 0,
+                    child: Container(
+                      width: 12,
+                      height: 12,
+                      decoration: BoxDecoration(
+                        color: Colors.green,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: const Color(0xFF14102B),
+                          width: 2,
                         ),
                       ),
-                      const SizedBox(width: 6),
-                      const CircleAvatar(
-                        radius: 4,
-                        backgroundColor: Colors.green,
-                      ),
-                      const SizedBox(width: 4),
-                      const Text(
-                        'Online',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.green,
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
                 ],
               ),
-            ),
-            _heroIconButton(
-              icon: _liveActive
-                  ? Icons.graphic_eq_rounded
-                  : Icons.record_voice_over_rounded,
-              color: _liveActive ? Colors.redAccent : null,
-              tooltip: _liveActive
-                  ? 'Stop live voice'
-                  : 'Start live voice (Gemini Live / provider in Settings)',
-              onPressed: _toggleLive,
-            ),
-            _heroIconButton(
-              icon: _voiceSettings.handsFree
-                  ? Icons.mic_rounded
-                  : Icons.mic_off_rounded,
-              color: _voiceSettings.handsFree
-                  ? Theme.of(context).colorScheme.primary
-                  : null,
-              tooltip: _liveActive
-                  ? 'Live is on — the live session handles the mic'
-                  : _voiceSettings.handsFree
-                  ? 'Hands-free ON — tap to mute'
-                  : 'Hands-free OFF — tap to listen',
-              onPressed: _liveActive ? () {} : _toggleVoice,
-            ),
-            _heroIconButton(
-              icon: Icons.picture_in_picture_alt_rounded,
-              tooltip: 'Minimise to floating bubble',
-              onPressed: _minimiseToBubble,
-            ),
-          ],
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Flexible(
+                          child: Text(
+                            'Rakib Assistant',
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        const Icon(
+                          Icons.verified_rounded,
+                          size: 18,
+                          color: Colors.blueAccent,
+                        ),
+                      ],
+                    ),
+                    Row(
+                      children: [
+                        const CircleAvatar(
+                          radius: 4,
+                          backgroundColor: Colors.green,
+                        ),
+                        const SizedBox(width: 5),
+                        const Text(
+                          'Online',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.green,
+                          ),
+                        ),
+                        const Text(
+                          ' · ',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Color(0xFF94A3B8),
+                          ),
+                        ),
+                        ValueListenableBuilder<String>(
+                          valueListenable: svc.statusText,
+                          builder: (_, status, __) => Flexible(
+                            child: Text(
+                              status.isEmpty
+                                  ? 'Ready to help'
+                                  : status,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                color: Color(0xFF94A3B8),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              _heroIconButton(
+                icon: _liveActive
+                    ? Icons.graphic_eq_rounded
+                    : Icons.record_voice_over_rounded,
+                color: _liveActive ? Colors.redAccent : Colors.white,
+                tooltip: _liveActive
+                    ? 'Stop live voice'
+                    : 'Start live voice (Gemini Live / provider in Settings)',
+                onPressed: _toggleLive,
+              ),
+              Container(
+                width: 1,
+                height: 26,
+                color: Colors.white.withOpacity(0.16),
+                margin: const EdgeInsets.symmetric(horizontal: 2),
+              ),
+              _heroIconButton(
+                icon: _voiceSettings.handsFree
+                    ? Icons.mic_rounded
+                    : Icons.mic_off_rounded,
+                color: _voiceSettings.handsFree
+                    ? const Color(0xFFC084FC)
+                    : Colors.white,
+                tooltip: _liveActive
+                    ? 'Live is on — the live session handles the mic'
+                    : _voiceSettings.handsFree
+                    ? 'Hands-free ON — tap to mute'
+                    : 'Hands-free OFF — tap to listen',
+                onPressed: _liveActive ? () {} : _toggleVoice,
+              ),
+              Container(
+                width: 1,
+                height: 26,
+                color: Colors.white.withOpacity(0.16),
+                margin: const EdgeInsets.symmetric(horizontal: 2),
+              ),
+              _heroIconButton(
+                icon: Icons.crop_square_rounded,
+                color: Colors.white,
+                tooltip: 'Minimise to floating bubble',
+                onPressed: _minimiseToBubble,
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -1695,51 +1869,37 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
+  /// Phase 4 home redesign: deep black/purple sky with a seeded
+  /// starfield and soft purple/blue nebula glows (reference picture).
   Widget _buildBackgroundGlows(bool isDark) {
-    return Positioned.fill(
+    return const Positioned.fill(
       child: Stack(
         children: [
-          Positioned(
-            top: -150,
-            left: -50,
-            child: Container(
-              width: 400,
-              height: 400,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: RadialGradient(
-                  colors: [
-                    isDark
-                        ? const Color(0xFF6366F1).withOpacity(0.24)
-                        : const Color(0xFF4F46E5).withOpacity(0.12),
-                    isDark
-                        ? const Color(0xFF6366F1).withOpacity(0)
-                        : const Color(0xFF4F46E5).withOpacity(0),
-                  ],
-                ),
-              ),
-            ),
+          // Starfield (fixed seed: stable sky, no flicker).
+          NeonStarfield(),
+          // Purple nebula, top.
+          _NebulaGlow(
+            top: -140,
+            left: -60,
+            size: 420,
+            color: Color(0xFF7C3AED),
+            opacity: 0.28,
           ),
-          Positioned(
-            bottom: 50,
-            right: -100,
-            child: Container(
-              width: 350,
-              height: 350,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: RadialGradient(
-                  colors: [
-                    isDark
-                        ? const Color(0xFF38BDF8).withOpacity(0.18)
-                        : const Color(0xFF0EA5E9).withOpacity(0.09),
-                    isDark
-                        ? const Color(0xFF38BDF8).withOpacity(0)
-                        : const Color(0xFF0EA5E9).withOpacity(0),
-                  ],
-                ),
-              ),
-            ),
+          // Blue nebula, bottom right.
+          _NebulaGlow(
+            bottom: 40,
+            right: -110,
+            size: 380,
+            color: Color(0xFF2563EB),
+            opacity: 0.22,
+          ),
+          // Violet glow behind the robot stage.
+          _NebulaGlow(
+            top: 240,
+            left: 60,
+            size: 300,
+            color: Color(0xFFA855F7),
+            opacity: 0.14,
           ),
         ],
       ),
@@ -1749,44 +1909,73 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// Glowing "Agent" pill (Phase 2 design reference). Agent-only home —
   /// the old Chat/Agent toggle is gone. The relay-mode indicator lives
   /// here so the mode is always visible.
+  /// Phase 4 home redesign: the picture's pill has a ">" chevron and
+  /// purple orbit rings around it.
   Widget _buildModeSelector(bool isDark) {
     return Column(
       children: [
         Center(
-          child: Container(
-            margin: const EdgeInsets.symmetric(vertical: 6),
-            padding: const EdgeInsets.symmetric(
-              horizontal: 28,
-              vertical: 10,
-            ),
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                colors: [Color(0xFF7C3AED), Color(0xFFA855F7)],
-              ),
-              borderRadius: BorderRadius.circular(30),
-              boxShadow: [
-                BoxShadow(
-                  color: const Color(0xFF7C3AED).withOpacity(0.55),
-                  blurRadius: 18,
-                  offset: const Offset(0, 4),
-                ),
-              ],
-            ),
-            child: const Row(
-              mainAxisSize: MainAxisSize.min,
+          child: SizedBox(
+            width: 260,
+            height: 74,
+            child: Stack(
+              alignment: Alignment.center,
               children: [
-                Icon(
-                  Icons.smart_toy_outlined,
-                  color: Colors.white,
-                  size: 20,
+                const OrbitRing(width: 250, height: 34, tilt: -0.16),
+                const OrbitRing(
+                  width: 220,
+                  height: 26,
+                  tilt: 0.14,
+                  color: Color(0xFF38BDF8),
                 ),
-                SizedBox(width: 10),
-                Text(
-                  'Agent',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w800,
-                    fontSize: 17,
+                Container(
+                  margin: const EdgeInsets.symmetric(vertical: 6),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 28,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFF7C3AED), Color(0xFFA855F7)],
+                    ),
+                    borderRadius: BorderRadius.circular(30),
+                    border: Border.all(
+                      color: Colors.white.withOpacity(0.35),
+                      width: 1,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: const Color(0xFF7C3AED).withOpacity(0.65),
+                        blurRadius: 22,
+                        spreadRadius: 2,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.smart_toy_outlined,
+                        color: Colors.white,
+                        size: 20,
+                      ),
+                      SizedBox(width: 10),
+                      Text(
+                        'Agent',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 17,
+                        ),
+                      ),
+                      SizedBox(width: 10),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        color: Colors.white,
+                        size: 22,
+                      ),
+                    ],
                   ),
                 ),
               ],
@@ -1859,25 +2048,43 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ),
             ),
           SizedBox(
-            height: 190,
+            height: 300,
             child: Stack(
               alignment: Alignment.center,
               children: [
+                // Purple orbit rings around the robot (reference picture).
+                const OrbitRing(width: 300, height: 64, tilt: -0.18),
+                const OrbitRing(
+                  width: 260,
+                  height: 50,
+                  tilt: 0.16,
+                  color: Color(0xFF38BDF8),
+                ),
+                // Phase 4 home redesign: the neon robot from the picture
+                // (custom-painted, waving, glowing "R", platform). A
+                // custom user photo still wins if one is set.
                 // Phase 4: gentle zero-gravity drift — the avatar bobs
                 // softly so the home feels alive (visuals unchanged).
                 ZeroGravityFloat(
                   amplitude: 3,
                   duration: const Duration(milliseconds: 3600),
-                  child: LiveAssistantAvatar(
-                    size: 104,
-                    style: _avatarStyle,
-                    accent: _avatarAccent,
-                    customImagePath: _avatarCustomImage,
-                  ),
+                  child: _avatarCustomImage != null
+                      ? LiveAssistantAvatar(
+                          size: 150,
+                          style: _avatarStyle,
+                          accent: _avatarAccent,
+                          customImagePath: _avatarCustomImage,
+                        )
+                      : ValueListenableBuilder<AvatarState>(
+                          valueListenable:
+                              AvatarStateService.instance.state,
+                          builder: (_, state, __) =>
+                              NeonRobot(size: 185, state: state),
+                        ),
                 ),
                 Positioned(
-                  left: 4,
-                  top: 4,
+                  left: 6,
+                  top: 18,
                   child: ZeroGravityFloat(
                     amplitude: 4,
                     duration: const Duration(milliseconds: 3000),
@@ -1903,14 +2110,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   ),
                 ),
                 Positioned(
-                  right: 4,
-                  top: 8,
+                  right: 6,
+                  top: 22,
                   child: ZeroGravityFloat(
                     amplitude: 4,
                     duration: const Duration(milliseconds: 3400),
                     phase: 1.9,
                     child: _floatingAppIcon(
-                      Icons.play_circle_fill_rounded,
+                      Icons.play_arrow_rounded,
                       Colors.redAccent,
                       'YouTube',
                       () => _sendMessage('Open YouTube'),
@@ -1918,8 +2125,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   ),
                 ),
                 Positioned(
-                  left: 16,
-                  bottom: 4,
+                  left: 18,
+                  bottom: 14,
                   child: ZeroGravityFloat(
                     amplitude: 4,
                     duration: const Duration(milliseconds: 3800),
@@ -1933,15 +2140,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   ),
                 ),
                 Positioned(
-                  right: 16,
-                  bottom: 8,
+                  right: 18,
+                  bottom: 18,
                   child: ZeroGravityFloat(
                     amplitude: 4,
                     duration: const Duration(milliseconds: 3200),
                     phase: 4.4,
                     child: _floatingAppIcon(
                       Icons.contacts_rounded,
-                      Colors.teal,
+                      Colors.tealAccent,
                       'Contacts',
                       () => _sendMessage('Show my contacts'),
                     ),
@@ -2002,6 +2209,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
+  /// Phase 4 home redesign: floating glass tiles from the reference
+  /// picture — dark translucent glass, coloured neon border + glow.
   Widget _floatingAppIcon(
     IconData icon,
     Color color,
@@ -2011,13 +2220,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.all(8),
+        padding: const EdgeInsets.all(13),
         decoration: BoxDecoration(
-          color: color.withOpacity(0.15),
-          borderRadius: BorderRadius.circular(13),
-          border: Border.all(color: color.withOpacity(0.5)),
+          color: Colors.white.withOpacity(0.07),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: color.withOpacity(0.65), width: 1.2),
+          boxShadow: [
+            BoxShadow(
+              color: color.withOpacity(0.35),
+              blurRadius: 14,
+              offset: const Offset(0, 4),
+            ),
+          ],
         ),
-        child: Icon(icon, color: color, size: 19),
+        child: Icon(icon, color: color, size: 23),
       ),
     );
   }
@@ -2211,19 +2427,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
+  /// Phase 4 home redesign — greeting + Suggestions card from the
+  /// reference picture: "Hello, good afternoon." (time-of-day word in
+  /// purple, from the actual clock), "How can I help you?" bold with
+  /// "I help you?" in purple + swash underline, then a dark glass
+  /// Suggestions card with a lightbulb, "See all →", and the two
+  /// picture pills (YouTube / Call Mom). Tapping a pill runs it.
   Widget _buildEmptyState(bool isDark) {
-    final time = DateTime.now();
-    String timeGreeting = 'Hello';
-    if (time.hour >= 5 && time.hour < 12) {
-      timeGreeting = 'Hello, good morning.';
-    } else if (time.hour >= 12 && time.hour < 17) {
-      timeGreeting = 'Hello, good afternoon.';
-    } else if (time.hour >= 17 && time.hour < 22) {
-      timeGreeting = 'Hello, good evening.';
-    } else {
-      timeGreeting = 'Hello.';
-    }
-
+    final word = neonTimeOfDayWord(DateTime.now());
     final suggestions = [
       'Open YouTube and search for cats',
       'Call Mom',
@@ -2234,59 +2445,191 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return SingleChildScrollView(
       physics: const BouncingScrollPhysics(),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
         child: Column(
           children: [
-            const SizedBox(height: 10),
+            const SizedBox(height: 6),
             Align(
               alignment: Alignment.centerLeft,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    timeGreeting,
-                    style: TextStyle(
-                      fontSize: 26,
-                      fontWeight: FontWeight.w300,
-                      color: isDark
-                          ? const Color(0xFF94A3B8)
-                          : const Color(0xFF64748B),
-                      letterSpacing: -1.2,
-                      height: 1.1,
-                    ),
+                  // Built as a Row so the time-of-day word can be
+                  // purple while the rest stays white.
+                  Row(
+                    children: [
+                      const Text(
+                        'Hello, good ',
+                        style: TextStyle(
+                          fontSize: 26,
+                          fontWeight: FontWeight.w300,
+                          color: Colors.white,
+                          letterSpacing: -1.2,
+                          height: 1.1,
+                        ),
+                      ),
+                      if (word.isNotEmpty)
+                        ShaderMask(
+                          shaderCallback: (bounds) =>
+                              const LinearGradient(
+                                colors: [
+                                  Color(0xFFC084FC),
+                                  Color(0xFFA855F7),
+                                ],
+                              ).createShader(bounds),
+                          child: Text(
+                            '$word.',
+                            style: const TextStyle(
+                              fontSize: 26,
+                              fontWeight: FontWeight.w400,
+                              color: Colors.white,
+                              letterSpacing: -1.2,
+                              height: 1.1,
+                            ),
+                          ),
+                        )
+                      else
+                        const Text(
+                          '.',
+                          style: TextStyle(
+                            fontSize: 26,
+                            fontWeight: FontWeight.w300,
+                            color: Colors.white,
+                            letterSpacing: -1.2,
+                            height: 1.1,
+                          ),
+                        ),
+                    ],
                   ),
                   const SizedBox(height: 4),
-                  Text(
-                    'How can I help you?',
-                    style: TextStyle(
-                      fontSize: 26,
-                      fontWeight: FontWeight.w600,
-                      color: Theme.of(context).colorScheme.primary,
-                      letterSpacing: -1.2,
-                      height: 1.2,
+                  RichText(
+                    text: const TextSpan(
+                      style: TextStyle(
+                        fontSize: 27,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -1.2,
+                        height: 1.2,
+                      ),
+                      children: [
+                        TextSpan(
+                          text: 'How can ',
+                          style: TextStyle(color: Colors.white),
+                        ),
+                        TextSpan(
+                          text: 'I help you?',
+                          style: TextStyle(color: Color(0xFFC084FC)),
+                        ),
+                      ],
                     ),
                   ),
+                  const SizedBox(height: 6),
+                  const SwashUnderline(width: 150),
                 ],
               ),
             ),
-            const SizedBox(height: 48),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                'SUGGESTIONS',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w800,
-                  color: isDark
-                      ? const Color(0xFF94A3B8)
-                      : const Color(0xFF475569),
-                  letterSpacing: 1.5,
+            const SizedBox(height: 20),
+            // Suggestions card (dark glass).
+            Container(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+              decoration: BoxDecoration(
+                color: Colors.white.withOpacity(0.05),
+                borderRadius: BorderRadius.circular(22),
+                border: Border.all(
+                  color: const Color(0xFF7C3AED).withOpacity(0.35),
                 ),
               ),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.lightbulb_rounded,
+                        color: Colors.amber,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 8),
+                      const Text(
+                        'Suggestions',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
+                      ),
+                      const Spacer(),
+                      GestureDetector(
+                        onTap: () => setState(
+                          () => _showAllSuggestions = !_showAllSuggestions,
+                        ),
+                        child: Row(
+                          children: [
+                            Text(
+                              _showAllSuggestions ? 'Show less' : 'See all',
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFFC084FC),
+                              ),
+                            ),
+                            const SizedBox(width: 2),
+                            Icon(
+                              _showAllSuggestions
+                                  ? Icons.keyboard_arrow_up_rounded
+                                  : Icons.arrow_forward_rounded,
+                              size: 16,
+                              color: const Color(0xFFC084FC),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _suggestionPill(
+                          icon: Icons.smart_display_rounded,
+                          iconColor: Colors.redAccent,
+                          label: 'Open YouTube\nand search for cats',
+                          onTap: () =>
+                              _sendMessage('Open YouTube and search for cats'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _suggestionPill(
+                          icon: Icons.call_rounded,
+                          iconColor: Colors.blueAccent,
+                          label: 'Call Mom',
+                          onTap: () => _sendMessage('Call Mom'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (_showAllSuggestions) ...[
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 10,
+                      children: suggestions
+                          .sublist(2)
+                          .map(
+                            (s) => _suggestionPill(
+                              icon: Icons.auto_awesome_rounded,
+                              iconColor: const Color(0xFFC084FC),
+                              label: s,
+                              onTap: () => _sendMessage(s),
+                            ),
+                          )
+                          .toList(),
+                    ),
+                  ],
+                ],
+              ),
             ),
-            const SizedBox(height: 16),
             if (_recentTasks.isNotEmpty) ...[
-              const SizedBox(height: 32),
+              const SizedBox(height: 24),
               const Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
@@ -2295,6 +2638,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     fontSize: 11,
                     fontWeight: FontWeight.w800,
                     letterSpacing: 1.5,
+                    color: Color(0xFF94A3B8),
                   ),
                 ),
               ),
@@ -2316,7 +2660,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           size: 18,
                           color: (task['status'] as String?) == 'Success'
                               ? Colors.green
-                              : null,
+                              : const Color(0xFF94A3B8),
                         ),
                         const SizedBox(width: 10),
                         Expanded(
@@ -2324,7 +2668,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                             (task['goal'] as String?) ?? '',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 13.5),
+                            style: const TextStyle(
+                              fontSize: 13.5,
+                              color: Colors.white,
+                            ),
                           ),
                         ),
                       ],
@@ -2333,61 +2680,42 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 ),
               ),
             ],
-            SizedBox(
-              height: 52,
-              child: ListView.builder(
-                scrollDirection: Axis.horizontal,
-                physics: const BouncingScrollPhysics(),
-                itemCount: suggestions.length,
-                itemBuilder: (context, index) {
-                  final suggestion = suggestions[index];
-                  return Container(
-                    margin: const EdgeInsets.only(right: 12),
-                    child: InkWell(
-                      onTap: () => _sendMessage(suggestion),
-                      borderRadius: BorderRadius.circular(16),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 20,
-                          vertical: 12,
-                        ),
-                        decoration: BoxDecoration(
-                          color: isDark
-                              ? const Color(0xFF151D30)
-                              : Colors.white,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(
-                            color: isDark
-                                ? const Color(0xFF243049).withOpacity(0.4)
-                                : const Color(0xFFE2E8F0),
-                            width: 1.2,
-                          ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withOpacity(
-                                isDark ? 0.1 : 0.02,
-                              ),
-                              blurRadius: 8,
-                              offset: const Offset(0, 3),
-                            ),
-                          ],
-                        ),
-                        child: Center(
-                          child: Text(
-                            suggestion,
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w600,
-                              color: isDark
-                                  ? const Color(0xFFF8FAFC)
-                                  : const Color(0xFF1E293B),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  );
-                },
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// One dark-glass suggestion pill (picture style): icon + label.
+  Widget _suggestionPill({
+    required IconData icon,
+    required Color iconColor,
+    required String label,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: Colors.white.withOpacity(0.07),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: Colors.white.withOpacity(0.12)),
+        ),
+        child: Row(
+          children: [
+            Icon(icon, color: iconColor, size: 20),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.white,
+                  height: 1.25,
+                ),
               ),
             ),
           ],
@@ -2396,91 +2724,93 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
+  /// Phase 4 home redesign — bottom bar from the reference picture:
+  /// one dark glass rounded bar holding a big glowing purple mic
+  /// button, the centre "Listening..." pill with a live waveform, and
+  /// a glowing purple send button. Same behaviour as before (mic
+  /// toggles hands-free, field types a command, send sends it).
   Widget _buildInputBar(bool isDark) {
     return Container(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-      decoration: const BoxDecoration(color: Colors.transparent),
+      margin: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.06),
+        borderRadius: BorderRadius.circular(32),
+        border: Border.all(
+          color: const Color(0xFF7C3AED).withOpacity(0.35),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF7C3AED).withOpacity(0.25),
+            blurRadius: 18,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
       child: Row(
         children: [
-          // Glowing Voice Mic button
-          AnimatedContainer(
-            duration: const Duration(milliseconds: 300),
+          // Glowing purple mic button.
+          Container(
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: _isListening
-                  ? Colors.redAccent
-                  : Theme.of(context).cardTheme.color,
-              border: Border.all(
-                color: _isListening
-                    ? Colors.redAccent
-                    : Theme.of(context).colorScheme.onSurface.withOpacity(0.08),
-                width: 1.2,
+              gradient: LinearGradient(
+                colors: _isListening
+                    ? [Colors.redAccent, const Color(0xFFDC2626)]
+                    : [const Color(0xFFA855F7), const Color(0xFF7C3AED)],
               ),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withOpacity(isDark ? 0.2 : 0.03),
-                  blurRadius: 8,
-                  offset: const Offset(0, 4),
+                  color: (_isListening
+                          ? Colors.redAccent
+                          : const Color(0xFF7C3AED))
+                      .withOpacity(0.55),
+                  blurRadius: 16,
+                  spreadRadius: 2,
                 ),
-                if (_isListening)
-                  BoxShadow(
-                    color: Colors.redAccent.withOpacity(0.4),
-                    blurRadius: 12,
-                    spreadRadius: 2,
-                  ),
               ],
             ),
             child: IconButton(
               icon: Icon(
                 _isListening ? Icons.mic_rounded : Icons.mic_none_rounded,
-                color: _isListening
-                    ? Colors.white
-                    : Theme.of(context).colorScheme.primary,
+                color: Colors.white,
               ),
               // Phase 3: disabled while live — the live session owns
               // the mic. The tooltip says so instead of failing silently.
               onPressed: (_isLoading || _liveActive) ? null : _toggleVoice,
+              tooltip: 'Hands-free voice',
             ),
           ),
-          const SizedBox(width: 10),
+          const SizedBox(width: 8),
 
-          // Custom Text input container
+          // Centre pill: type a command, or "Listening..." + waveform.
           Expanded(
             child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
               decoration: BoxDecoration(
-                color: Theme.of(context).cardTheme.color,
+                color: Colors.white.withOpacity(0.05),
                 borderRadius: BorderRadius.circular(24),
-                border: Border.all(
-                  color: Theme.of(
-                    context,
-                  ).colorScheme.onSurface.withOpacity(0.08),
-                  width: 1.2,
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(isDark ? 0.2 : 0.03),
-                    blurRadius: 8,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
+                border: Border.all(color: Colors.white.withOpacity(0.10)),
               ),
               child: Row(
                 children: [
                   Expanded(
                     child: TextField(
                       controller: _textController,
-                      style: const TextStyle(fontSize: 14),
+                      style: const TextStyle(
+                        fontSize: 14,
+                        color: Colors.white,
+                      ),
                       decoration: InputDecoration(
                         hintText: _isListening
                             ? 'Listening...'
                             : 'Type a command...',
-                        hintStyle: TextStyle(
+                        hintStyle: const TextStyle(
                           fontSize: 13,
-                          color: isDark ? Colors.grey[600] : Colors.grey[400],
+                          color: Color(0xFF9E9BAC),
                         ),
                         contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 20,
-                          vertical: 12,
+                          horizontal: 14,
+                          vertical: 10,
                         ),
                         border: InputBorder.none,
                       ),
@@ -2490,30 +2820,94 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           : (text) => _sendMessage(text),
                     ),
                   ),
-
-                  // Solid Send button
-                  Container(
-                    margin: const EdgeInsets.only(right: 6),
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: Theme.of(context).colorScheme.primary,
-                    ),
-                    child: IconButton(
-                      icon: const Icon(
-                        Icons.send_rounded,
-                        size: 16,
-                        color: Colors.white,
+                  if (_isListening)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: LiveWaveform(
+                        active: true,
+                        height: 20,
+                        color: const Color(0xFF22D3EE),
                       ),
-                      onPressed: _isLoading
-                          ? null
-                          : () => _sendMessage(_textController.text),
                     ),
-                  ),
                 ],
               ),
             ),
           ),
+          const SizedBox(width: 8),
+
+          // Glowing purple send button.
+          Container(
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: const LinearGradient(
+                colors: [Color(0xFFA855F7), Color(0xFF7C3AED)],
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0xFF7C3AED).withOpacity(0.55),
+                  blurRadius: 14,
+                  spreadRadius: 1,
+                ),
+              ],
+            ),
+            child: IconButton(
+              icon: const Icon(
+                Icons.send_rounded,
+                size: 18,
+                color: Colors.white,
+              ),
+              onPressed: _isLoading
+                  ? null
+                  : () => _sendMessage(_textController.text),
+              tooltip: 'Send',
+            ),
+          ),
         ],
+      ),
+    );
+  }
+}
+
+/// Phase 4 home redesign: a soft radial colour glow positioned over the
+/// dark home background (nebula blobs in the reference picture).
+class _NebulaGlow extends StatelessWidget {
+  final double? top;
+  final double? left;
+  final double? bottom;
+  final double? right;
+  final double size;
+  final Color color;
+  final double opacity;
+
+  const _NebulaGlow({
+    this.top,
+    this.left,
+    this.bottom,
+    this.right,
+    required this.size,
+    required this.color,
+    required this.opacity,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned(
+      top: top,
+      left: left,
+      bottom: bottom,
+      right: right,
+      child: Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          gradient: RadialGradient(
+            colors: [
+              color.withOpacity(opacity),
+              color.withOpacity(0),
+            ],
+          ),
+        ),
       ),
     );
   }
