@@ -17,6 +17,13 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- Phase 5: Always-on Live microphone foreground service; File
+         Manager (all-files access) + Photos/Media for agent actions. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
 
     <!-- For speech recognition -->
     <queries>
@@ -103,6 +110,32 @@
             android:name=".TelegramPollService"
             android:exported="false"
             android:foregroundServiceType="remoteMessaging" />
+
+        <!-- Phase 5 item 6: Always-on Live microphone foreground service
+             (keeps the live session + voice alive when the app is
+             minimised). Microphone type is required on API 34+. -->
+        <service
+            android:name=".LiveForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+
+        <!-- Phase 5 item 8: default-assistant voice interaction service.
+             When the user picks Rakib Assistant as the system default
+             assistant, long-pressing home starts this service; its
+             session opens the app minimised with voice on and Live
+             auto-connecting. -->
+        <service
+            android:name=".RakibVoiceInteractionService"
+            android:exported="true"
+            android:label="Rakib Assistant"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <intent-filter>
+                <action android:name="android.service.voice.VoiceInteractionService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.voice_interaction"
+                android:resource="@xml/voice_interaction" />
+        </service>
 
         <!-- Accessibility Service for screen reading and UI automation -->
         <service

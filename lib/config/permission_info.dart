@@ -57,6 +57,23 @@ class PermissionInfo {
     title: 'SMS',
     why: 'Lets Rakib Assistant open your Messages app with a number and text prefilled — you always press Send yourself.',
   );
+  // Phase 5 item 9: the agent needs files + photos/media to act on
+  // them (read a file, save a download, use a photo) — always Agent mode.
+  static const files = PermissionInfo(
+    id: 'files',
+    title: 'File Manager',
+    why: 'Lets Rakib Assistant read and write files on your phone so it can open, save and attach files for your tasks. Granted in system Settings (All files access).',
+  );
+  static const photos = PermissionInfo(
+    id: 'photos',
+    title: 'Photos',
+    why: 'Lets Rakib Assistant see and use your photos when you ask it to share, describe or attach one.',
+  );
+  static const mediaVideos = PermissionInfo(
+    id: 'media_videos',
+    title: 'Media videos',
+    why: 'Lets Rakib Assistant see and use your videos when you ask it to share or play one.',
+  );
 
   static const List<PermissionInfo> all = [
     accessibility,
@@ -66,6 +83,9 @@ class PermissionInfo {
     contacts,
     phone,
     sms,
+    files,
+    photos,
+    mediaVideos,
   ];
 
   /// Privacy disclosure shown in onboarding and Settings (audit §7 item 9).

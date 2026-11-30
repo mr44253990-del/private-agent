@@ -99,6 +99,7 @@ class LiveVoiceController {
       final ready = Completer<String?>();
       final prevConnected = session.onConnected;
       final prevError = session.onError;
+      final prevDisconnected = session.onDisconnected;
       session.onConnected = () {
         prevConnected?.call();
         if (!ready.isCompleted) ready.complete(null);
@@ -106,6 +107,15 @@ class LiveVoiceController {
       session.onError = (m) {
         prevError?.call(m);
         if (!ready.isCompleted) ready.complete(m);
+      };
+      // Phase 5: a silent server close must fail the attempt honestly
+      // instead of waiting out the 10 s timeout and proceeding with a
+      // dead session as if it were live.
+      session.onDisconnected = () {
+        prevDisconnected?.call();
+        if (!ready.isCompleted) {
+          ready.complete('Live server closed the connection.');
+        }
       };
       try {
         onStatus?.call('Connecting to ${session.providerLabel}…');
@@ -315,6 +325,13 @@ Future<LiveTestResult> testLiveConnectionDetailed(
     session.onError = (m) {
       if (!done.isCompleted) done.complete(m);
     };
+    // Phase 5 (P0): a silent server close used to leave the test hanging
+    // until the 20 s timeout with the misleading "the key may be wrong"
+    // message. A disconnect is now reported as a disconnection, with
+    // its own plain-word message — never blamed on the key.
+    session.onDisconnected = () {
+      if (!done.isCompleted) done.complete('__disconnected__');
+    };
     try {
       await session.connect(systemPrompt: settings.effectiveSystemPrompt);
       final error = await done.future.timeout(
@@ -341,11 +358,23 @@ Future<LiveTestResult> testLiveConnectionDetailed(
           attempts: attempt,
         );
       }
+      if (error == '__disconnected__') {
+        return LiveTestResult(
+          success: false,
+          message:
+              'The live server closed the connection without an error — the session was disconnected, not rejected. This usually means the network or the provider ended the session; the key was not reported as wrong. Tap Retry to try again.',
+          kind: LiveErrorKind.network,
+          attemptedModels: List<String>.from(attempted),
+          attempts: attempt,
+          detail:
+              'Server closed the WebSocket before the ready signal (onDisconnected).',
+        );
+      }
       if (error == '__timeout__') {
         return LiveTestResult(
           success: false,
           message:
-              'No ready signal in 20s — the key may be wrong, the model unavailable, or the network slow. Check Settings > Voice & Live, then tap Retry.',
+              'No ready signal in 20s — the server never answered and never closed the connection. The key was not reported as wrong: this looks like a slow or blocked network (on some emulators the Live WebSocket path is blackholed). Check the network, then tap Retry.',
           kind: LiveErrorKind.network,
           attemptedModels: List<String>.from(attempted),
           attempts: attempt,

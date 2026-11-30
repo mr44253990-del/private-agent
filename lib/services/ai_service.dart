@@ -111,11 +111,10 @@ Examples of when to use open_app:
 For normal conversation (questions, chat, info requests), just respond with plain text naturally.
 ''';
 
-  static const String _chatSystemPrompt = '''
-You are Rakib Assistant, a helpful conversational AI assistant. 
-Provide direct, natural, and friendly text responses. You cannot perform device actions or run tools. 
-Answer questions, explain concepts, brainstorm, write emails/messages, and chat with the user in plain text or markdown format.
-''';
+  // Phase 5 item 9: there is no chat-only mode anywhere any more —
+  // the old `_chatSystemPrompt` (which told the model "You cannot
+  // perform device actions") is deleted. Every call uses the agent
+  // prompt, so the assistant always acts, one action after another.
 
   Future<void> init() async {
     // P1-1: secrets live in EncryptedSharedPreferences now; migrate any
@@ -149,7 +148,9 @@ Answer questions, explain concepts, brainstorm, write emails/messages, and chat 
   }
 
   String _promptFor(bool isAgentMode) {
-    final base = isAgentMode ? effectiveAgentPrompt : _chatSystemPrompt;
+    // Phase 5: always Agent mode — `isAgentMode` is kept only so older
+    // call sites still compile; it is ignored.
+    final base = effectiveAgentPrompt;
     if (extraSystemContext.trim().isEmpty) return base;
     return '$base\n\n${extraSystemContext.trim()}';
   }

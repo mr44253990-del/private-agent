@@ -13,6 +13,7 @@ import '../services/browser_service.dart';
 import '../services/live_errors.dart';
 import '../services/live_settings.dart';
 import '../services/live_voice_controller.dart';
+import '../services/native_assistant.dart';
 import '../services/secure_settings_service.dart';
 import '../services/shizuku_service.dart';
 import '../services/screen_automation_service.dart';
@@ -75,6 +76,16 @@ class _SettingsScreenState extends State<SettingsScreen>
   // kind + detail + what was tried), so the UI can show a Retry button
   // and the plain-word reason instead of a one-line SnackBar.
   LiveTestResult? _liveTestResult;
+  // Phase 5 item 5: auto-test when a Live key is SAVED (debounced, so
+  // typing does not fire a test per keystroke). The last tested key is
+  // remembered so only a CHANGED key triggers a new auto-test.
+  Timer? _liveAutoTestTimer;
+  String _lastAutoTestedKey = '';
+  bool _prefsLoaded = false;
+  // Phase 5 item 8: default-assistant status (RoleManager, real check).
+  bool _isDefaultAssistant = false;
+  // Phase 5 item 9: all-files access status (File Manager).
+  bool _allFilesGranted = false;
   List<String> _systemTtsVoices = [];
   late TextEditingController _telegramAllowlistController;
   late TextEditingController _groqKeyController;
@@ -220,6 +231,10 @@ class _SettingsScreenState extends State<SettingsScreen>
         ) ??
         '';
     _liveStatus = await _liveSettings.configurationStatus();
+    _lastAutoTestedKey = _googleLiveKeyController.text.trim();
+    _isDefaultAssistant = await NativeAssistant.isDefaultAssistant();
+    _allFilesGranted = await NativeAssistant.isAllFilesAccessGranted();
+    _prefsLoaded = true;
     _systemTtsVoices = await SystemTtsEngine.fetchVoiceNames();
     if (mounted) setState(() {});
   }
@@ -228,6 +243,7 @@ class _SettingsScreenState extends State<SettingsScreen>
   /// model fallback, plain-word errors, Retry). The result stays on
   /// screen; the status line also updates.
   Future<void> _runLiveTest() async {
+    _lastAutoTestedKey = _googleLiveKeyController.text.trim();
     setState(() {
       _liveTesting = true;
       _liveStatus = 'Testing connection…';
@@ -246,6 +262,7 @@ class _SettingsScreenState extends State<SettingsScreen>
 
   @override
   void dispose() {
+    _liveAutoTestTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _apiKeyController.removeListener(_autoSave);
     _baseUrlController.removeListener(_autoSave);
@@ -289,6 +306,20 @@ class _SettingsScreenState extends State<SettingsScreen>
     if (state == AppLifecycleState.resumed) {
       _checkPermissions();
       _checkOverlayStatus();
+      unawaited(_refreshAssistantStatus());
+    }
+  }
+
+  /// Phase 5 item 8: re-read the real default-assistant + all-files
+  /// status (the user may have just changed it in system Settings).
+  Future<void> _refreshAssistantStatus() async {
+    final isDefault = await NativeAssistant.isDefaultAssistant();
+    final allFiles = await NativeAssistant.isAllFilesAccessGranted();
+    if (mounted) {
+      setState(() {
+        _isDefaultAssistant = isDefault;
+        _allFilesGranted = allFiles;
+      });
     }
   }
 
@@ -299,6 +330,10 @@ class _SettingsScreenState extends State<SettingsScreen>
       'Phone': Permission.phone,
       'SMS': Permission.sms,
       'Notifications': Permission.notification,
+      // Phase 5 item 9: Photos/Media so the agent can see and use
+      // images and videos when asked.
+      'Photos': Permission.photos,
+      'Media videos': Permission.videos,
     };
 
     for (final entry in perms.entries) {
@@ -318,6 +353,24 @@ class _SettingsScreenState extends State<SettingsScreen>
   }
 
   void _autoSave() {
+    // Phase 5 item 5: when the Google Live key is SAVED (changed),
+    // auto-test the connection after the user stops typing (1.5 s
+    // debounce). The key is already persisted to secure storage below
+    // (it survives restarts); a successful test also arms Home's
+    // auto-connect (autoConnectLive), so Live + voice come on by
+    // themselves when the user goes back to Home.
+    if (_prefsLoaded) {
+      final keyNow = _googleLiveKeyController.text.trim();
+      if (keyNow.isNotEmpty && keyNow != _lastAutoTestedKey) {
+        _liveAutoTestTimer?.cancel();
+        _liveAutoTestTimer = Timer(const Duration(milliseconds: 1500), () {
+          if (!mounted || _liveTesting) return;
+          _liveSettings.autoConnectLive = true;
+          unawaited(_liveSettings.save());
+          unawaited(_runLiveTest());
+        });
+      }
+    }
     widget.aiService.saveSettings(
       apiKey: _apiKeyController.text.trim(),
       baseUrl: _baseUrlController.text.trim(),
@@ -1495,6 +1548,35 @@ class _SettingsScreenState extends State<SettingsScreen>
                 'If the key or model is missing, live voice honestly reports "not configured" — it never fakes a connection.',
                 style: TextStyle(fontSize: 12),
               ),
+              // Phase 5 item 6: Always-on Live — stays connected (voice
+              // on) even when the app is backed/minimised, held alive
+              // by a microphone foreground service. OFF = normal mode.
+              SwitchListTile(
+                title: const Text('Always-on Live'),
+                subtitle: const Text(
+                  'ON (default): Live stays connected when the app is minimised, so you can keep talking. OFF: minimising ends the live session.',
+                ),
+                value: _liveSettings.alwaysOnLive,
+                onChanged: (val) {
+                  setState(() => _liveSettings.alwaysOnLive = val);
+                  _autoSave();
+                },
+                contentPadding: EdgeInsets.zero,
+              ),
+              // Phase 5 item 5: auto-connect — when a Live key is saved,
+              // Home auto-connects Live and turns voice on by itself.
+              SwitchListTile(
+                title: const Text('Auto-connect Live when a key is saved'),
+                subtitle: const Text(
+                  'ON (default): saving a provider key auto-tests the connection and connects Live + voice on the home page.',
+                ),
+                value: _liveSettings.autoConnectLive,
+                onChanged: (val) {
+                  setState(() => _liveSettings.autoConnectLive = val);
+                  _autoSave();
+                },
+                contentPadding: EdgeInsets.zero,
+              ),
             ],
           ),
 
@@ -1516,6 +1598,57 @@ class _SettingsScreenState extends State<SettingsScreen>
                   _autoSave();
                 },
                 contentPadding: EdgeInsets.zero,
+              ),
+            ],
+          ),
+
+          // Phase 5 item 8: Default Assistant — make Rakib Assistant
+          // the system default assistant (long-press home opens it
+          // minimised, voice auto-on, Live auto-connect). Android only
+          // lets the user pick this in system Settings, so the app
+          // opens that screen and shows the REAL status (RoleManager) —
+          // never faked.
+          _buildSettingsCard(
+            icon: Icons.assistant_rounded,
+            title: 'Default Assistant',
+            subtitle: 'Long-press home opens Rakib Assistant',
+            isDark: isDark,
+            children: [
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(
+                  _isDefaultAssistant
+                      ? Icons.check_circle_rounded
+                      : Icons.info_rounded,
+                  color: _isDefaultAssistant ? Colors.green : Colors.orange,
+                ),
+                title: Text(
+                  _isDefaultAssistant
+                      ? 'Rakib Assistant IS the default assistant'
+                      : 'Rakib Assistant is NOT the default assistant yet',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                subtitle: const Text(
+                  'When set, long-pressing home opens it minimised with voice on and Live auto-connecting. Pick "Rakib Assistant" on the system screen.',
+                  style: TextStyle(fontSize: 12),
+                ),
+              ),
+              Row(
+                children: [
+                  FilledButton.icon(
+                    onPressed: () async {
+                      await NativeAssistant.openVoiceInputSettings();
+                    },
+                    icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                    label: const Text('Choose default assistant'),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton.icon(
+                    onPressed: _refreshAssistantStatus,
+                    icon: const Icon(Icons.refresh_rounded, size: 16),
+                    label: const Text('Check status'),
+                  ),
+                ],
               ),
             ],
           ),
@@ -2135,6 +2268,8 @@ class _SettingsScreenState extends State<SettingsScreen>
       'Phone': Icons.phone,
       'SMS': Icons.sms,
       'Notifications': Icons.notifications,
+      'Photos': Icons.photo_library,
+      'Media videos': Icons.video_library,
     };
 
     final whyByName = {
@@ -2167,6 +2302,34 @@ class _SettingsScreenState extends State<SettingsScreen>
               ),
       );
     }).toList();
+
+    // Phase 5 item 9: File Manager (all-files access) — the agent
+    // needs it to read/write files for tasks. Granted in system
+    // Settings (Android does not allow a runtime prompt for this).
+    list.add(
+      ListTile(
+        leading: const Icon(Icons.folder_rounded),
+        title: const Text('File Manager (all files)'),
+        subtitle: Text(
+          _allFilesGranted
+              ? 'Granted — the agent can read and write files.'
+              : 'Not granted — needed for file tasks (open, save, attach).',
+          style: const TextStyle(fontSize: 12),
+        ),
+        trailing: _allFilesGranted
+            ? Icon(
+                Icons.check_circle,
+                color: Theme.of(context).colorScheme.primary,
+              )
+            : TextButton(
+                onPressed: () async {
+                  await NativeAssistant.openAllFilesSettings();
+                  await _refreshAssistantStatus();
+                },
+                child: const Text('Grant'),
+              ),
+      ),
+    );
 
     list.add(
       ListTile(

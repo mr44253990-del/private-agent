@@ -219,6 +219,15 @@ class LiveSettings {
   bool relayMode; // Live-to-Text relay (OFF by default).
   String systemPrompt; // '' = built-in default.
   bool useCustomSystemPrompt;
+  // Phase 5: Always-on Live — the live session stays connected (voice
+  // on) even when the app is backed/minimised, held alive by a
+  // microphone foreground service. ON by default; the Settings toggle
+  // turns it OFF -> back to normal mode (live stops on minimise).
+  bool alwaysOnLive;
+  // Phase 5: auto-connect Live (and turn voice on) when a provider key
+  // is saved / on launch while configured. Set by Settings when a key
+  // is saved; Home consumes it on resume.
+  bool autoConnectLive;
 
   LiveSettings({
     this.provider = LiveProviderId.google,
@@ -227,6 +236,8 @@ class LiveSettings {
     this.relayMode = false,
     this.systemPrompt = '',
     this.useCustomSystemPrompt = false,
+    this.alwaysOnLive = true,
+    this.autoConnectLive = true,
   })  : models = models ??
             {for (final p in LiveProviderId.values) p: LiveCatalog.defaultModel(p)},
         voices = voices ??
@@ -246,6 +257,8 @@ class LiveSettings {
       relayMode: relayMode,
       systemPrompt: systemPrompt,
       useCustomSystemPrompt: useCustomSystemPrompt,
+      alwaysOnLive: alwaysOnLive,
+      autoConnectLive: autoConnectLive,
     );
   }
 
@@ -288,6 +301,8 @@ Rules: multi-step requests MUST use execute_task, never open_app. For normal con
       systemPrompt: prefs.getString('live_system_prompt') ?? '',
       useCustomSystemPrompt:
           prefs.getBool('live_use_custom_system_prompt') ?? false,
+      alwaysOnLive: prefs.getBool('live_always_on') ?? true,
+      autoConnectLive: prefs.getBool('live_auto_connect') ?? true,
     );
   }
 
@@ -301,6 +316,8 @@ Rules: multi-step requests MUST use execute_task, never open_app. For normal con
     await prefs.setBool('live_relay_mode', relayMode);
     await prefs.setString('live_system_prompt', systemPrompt);
     await prefs.setBool('live_use_custom_system_prompt', useCustomSystemPrompt);
+    await prefs.setBool('live_always_on', alwaysOnLive);
+    await prefs.setBool('live_auto_connect', autoConnectLive);
   }
 
   /// Secure-storage key for the current provider's credential.

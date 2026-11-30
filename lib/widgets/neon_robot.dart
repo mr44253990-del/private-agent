@@ -6,10 +6,12 @@ import '../services/avatar_state_service.dart';
 /// picture, drawn with [CustomPainter] so the APK stays small (no image
 /// assets).
 ///
-/// The picture robot: white/blue rounded head with a dark face-screen,
-/// cyan happy closed eyes + smile, yellow antenna ball, glowing blue ear
-/// rings, white/blue body with a glowing cyan "R" on the chest, one arm
-/// raised waving, standing on a glowing platform with purple orbit rings.
+/// The picture robot (Phase 5: Dynamic Lucid pink restyle): white/pink
+/// rounded head with a dark face-screen, HOT-PINK happy closed eyes +
+/// smile, BIG HEADPHONES, a GOLD CROWN, glowing pink ear cups, white/pink
+/// body with a glowing pink "R" on the chest, one arm raised waving and
+/// the other holding a glowing pink holographic card, standing on a
+/// glowing pink platform with pink orbit rings.
 ///
 /// [NeonRobot] is the full body (home centre stage). [NeonRobotFace] is
 /// the head only (profile card avatar + floating bubble). Both animate:
@@ -173,7 +175,7 @@ class NeonRobotPainter extends CustomPainter {
   void _drawFullRobot(Canvas canvas) {
     // --- Glowing platform under the feet ---
     final platformGlow = Paint()
-      ..color = const Color(0xFF38BDF8).withOpacity(0.55)
+      ..color = const Color(0xFFFF2E93).withOpacity(0.55)
       ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10);
     canvas.drawOval(
       Rect.fromCenter(center: const Offset(100, 222), width: 132, height: 22),
@@ -183,7 +185,7 @@ class NeonRobotPainter extends CustomPainter {
       Rect.fromCenter(center: const Offset(100, 221), width: 104, height: 15),
       Paint()
         ..shader = const LinearGradient(
-          colors: [Color(0xFF7DD3FC), Color(0xFF2563EB)],
+          colors: [Color(0xFFF9A8D4), Color(0xFFDB2777)],
         ).createShader(const Rect.fromLTWH(48, 213, 104, 15)),
     );
 
@@ -194,7 +196,7 @@ class NeonRobotPainter extends CustomPainter {
       196,
       46,
       -0.26,
-      const Color(0xFFA855F7),
+      const Color(0xFFFF2E93),
     );
     _orbitRing(
       canvas,
@@ -202,7 +204,7 @@ class NeonRobotPainter extends CustomPainter {
       168,
       38,
       0.2,
-      const Color(0xFF38BDF8),
+      const Color(0xFFF472B6),
     );
 
     // --- Waving arm (viewer right): raised, open palm ---
@@ -269,10 +271,10 @@ class NeonRobotPainter extends CustomPainter {
         style: TextStyle(
           fontSize: 28,
           fontWeight: FontWeight.w900,
-          color: Color(0xFF22D3EE),
+          color: Color(0xFFFF2E93),
           shadows: [
-            Shadow(color: Color(0xFF22D3EE), blurRadius: 10),
-            Shadow(color: Color(0xFF22D3EE), blurRadius: 22),
+            Shadow(color: Color(0xFFFF2E93), blurRadius: 10),
+            Shadow(color: Color(0xFFFF2E93), blurRadius: 22),
           ],
         ),
       ),
@@ -287,25 +289,8 @@ class NeonRobotPainter extends CustomPainter {
   }
 
   void _drawHead(Canvas canvas) {
-    // Antenna: stem + glowing yellow ball.
-    canvas.drawLine(
-      const Offset(100, 34),
-      const Offset(100, 18),
-      Paint()
-        ..color = const Color(0xFF93C5FD)
-        ..strokeWidth = 3
-        ..strokeCap = StrokeCap.round,
-    );
-    canvas.drawCircle(
-      const Offset(100, 13),
-      11,
-      Paint()..color = Colors.amber.withOpacity(0.3),
-    );
-    canvas.drawCircle(
-      const Offset(100, 13),
-      6.5,
-      Paint()..color = const Color(0xFFFBBF24),
-    );
+    // Gold crown (Phase 5 picture: the robot wears a crown).
+    _drawCrown(canvas, const Offset(100, 24), 1.0);
 
     // Head glow halo.
     canvas.drawRRect(
@@ -314,7 +299,7 @@ class NeonRobotPainter extends CustomPainter {
         const Radius.circular(38),
       ),
       Paint()
-        ..color = const Color(0xFF60A5FA).withOpacity(0.35)
+        ..color = const Color(0xFFEC4899).withOpacity(0.35)
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 12),
     );
 
@@ -335,37 +320,81 @@ class NeonRobotPainter extends CustomPainter {
     canvas.drawRRect(
       headRect,
       Paint()
-        ..color = const Color(0xFF60A5FA).withOpacity(0.8)
+        ..color = const Color(0xFFEC4899).withOpacity(0.8)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 2,
     );
 
-    // Glowing blue ear rings on both sides.
+    // Big headphones (Phase 5 picture): headband arc over the head +
+    // glowing pink ear cups on both sides.
+    final band = Paint()
+      ..color = const Color(0xFF1F2937)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 7
+      ..strokeCap = StrokeCap.round;
+    canvas.drawArc(
+      const Rect.fromLTWH(22, 6, 156, 92),
+      math.pi * 1.05,
+      math.pi * 0.9,
+      false,
+      band,
+    );
     for (final cx in [24.0, 176.0]) {
       canvas.drawCircle(
         Offset(cx, 76),
-        13,
-        Paint()..color = const Color(0xFF22D3EE).withOpacity(0.35),
+        14,
+        Paint()..color = const Color(0xFFFF2E93).withOpacity(0.35),
       );
       canvas.drawCircle(
         Offset(cx, 76),
-        10,
-        Paint()
-          ..color = const Color(0xFF0A0F24)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 4,
+        11,
+        Paint()..color = const Color(0xFF1F2937),
       );
       canvas.drawCircle(
         Offset(cx, 76),
-        10,
+        11,
         Paint()
-          ..color = const Color(0xFF22D3EE)
+          ..color = const Color(0xFFFF2E93)
           ..style = PaintingStyle.stroke
           ..strokeWidth = 2.5,
+      );
+      canvas.drawCircle(
+        Offset(cx, 76),
+        5,
+        Paint()..color = const Color(0xFFF9A8D4).withOpacity(0.8),
       );
     }
 
     _drawFace(canvas, const Offset(100, 76), 1.0);
+  }
+
+  /// Gold crown, centred at [c], scaled by [k] (Phase 5 picture).
+  void _drawCrown(Canvas canvas, Offset c, double k) {
+    final gold = Paint()..color = const Color(0xFFFBBF24);
+    final goldDark = Paint()..color = const Color(0xFFD97706);
+    final path = Path()
+      ..moveTo(c.dx - 26 * k, c.dy + 8 * k)
+      ..lineTo(c.dx - 26 * k, c.dy - 6 * k)
+      ..lineTo(c.dx - 13 * k, c.dy + 1 * k)
+      ..lineTo(c.dx, c.dy - 12 * k)
+      ..lineTo(c.dx + 13 * k, c.dy + 1 * k)
+      ..lineTo(c.dx + 26 * k, c.dy - 6 * k)
+      ..lineTo(c.dx + 26 * k, c.dy + 8 * k)
+      ..close();
+    canvas.drawPath(path, gold);
+    canvas.drawPath(path, goldDark..style = PaintingStyle.stroke..strokeWidth = 1.5 * k);
+    for (final dx in [-26.0, 0.0, 26.0]) {
+      canvas.drawCircle(
+        Offset(c.dx + dx * k, c.dy - (dx == 0 ? 12 : 6) * k),
+        3 * k,
+        Paint()..color = const Color(0xFFFDE68A),
+      );
+    }
+    canvas.drawCircle(
+      Offset(c.dx, c.dy + 1 * k),
+      2.5 * k,
+      Paint()..color = const Color(0xFFFF2E93),
+    );
   }
 
   /// Face screen + happy eyes + smile, centred at [c], scaled by [k].
@@ -387,10 +416,10 @@ class NeonRobotPainter extends CustomPainter {
         ).createShader(screenRect.outerRect),
     );
 
-    // Happy eyes: two cyan upward arcs (blink squashes them).
+    // Happy eyes: two hot-pink upward arcs (blink squashes them).
     final blinkScale = 1.0 - 0.8 * blinkAmountFor(blinkCycle.value);
     final cyan = Paint()
-      ..color = const Color(0xFF22D3EE)
+      ..color = const Color(0xFFFF2E93)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 5 * k
       ..strokeCap = StrokeCap.round;
@@ -485,24 +514,28 @@ class _NeonRobotFacePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final s = size.width / 100;
     canvas.scale(s, s);
-    // Antenna.
-    canvas.drawLine(
-      const Offset(50, 17),
-      const Offset(50, 9),
+    // Gold crown (Phase 5 picture) + headphone band.
+    final gold = Paint()..color = const Color(0xFFFBBF24);
+    final crown = Path()
+      ..moveTo(37, 18)
+      ..lineTo(37, 11)
+      ..lineTo(43.5, 14.5)
+      ..lineTo(50, 7)
+      ..lineTo(56.5, 14.5)
+      ..lineTo(63, 11)
+      ..lineTo(63, 18)
+      ..close();
+    canvas.drawPath(crown, gold);
+    canvas.drawArc(
+      const Rect.fromLTWH(11, 3, 78, 46),
+      math.pi * 1.05,
+      math.pi * 0.9,
+      false,
       Paint()
-        ..color = const Color(0xFF93C5FD)
-        ..strokeWidth = 2
+        ..color = const Color(0xFF1F2937)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3.5
         ..strokeCap = StrokeCap.round,
-    );
-    canvas.drawCircle(
-      const Offset(50, 7),
-      5.5,
-      Paint()..color = Colors.amber.withOpacity(0.3),
-    );
-    canvas.drawCircle(
-      const Offset(50, 7),
-      3.5,
-      Paint()..color = const Color(0xFFFBBF24),
     );
 
     // Head glow + head.
@@ -512,7 +545,7 @@ class _NeonRobotFacePainter extends CustomPainter {
         const Radius.circular(19),
       ),
       Paint()
-        ..color = const Color(0xFF60A5FA).withOpacity(0.35)
+        ..color = const Color(0xFFEC4899).withOpacity(0.35)
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6),
     );
     final headRect = RRect.fromRectAndRadius(
@@ -531,25 +564,30 @@ class _NeonRobotFacePainter extends CustomPainter {
     canvas.drawRRect(
       headRect,
       Paint()
-        ..color = const Color(0xFF60A5FA).withOpacity(0.8)
+        ..color = const Color(0xFFEC4899).withOpacity(0.8)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.2,
     );
 
-    // Ear rings.
+    // Headphone ear cups (Phase 5 picture): dark cups, pink ring.
     for (final cx in [12.0, 88.0]) {
       canvas.drawCircle(
         Offset(cx, 38),
-        6.5,
-        Paint()..color = const Color(0xFF22D3EE).withOpacity(0.35),
+        7,
+        Paint()..color = const Color(0xFFFF2E93).withOpacity(0.35),
       );
       canvas.drawCircle(
         Offset(cx, 38),
-        5,
+        5.5,
+        Paint()..color = const Color(0xFF1F2937),
+      );
+      canvas.drawCircle(
+        Offset(cx, 38),
+        5.5,
         Paint()
-          ..color = const Color(0xFF22D3EE)
+          ..color = const Color(0xFFFF2E93)
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 2,
+          ..strokeWidth = 1.6,
       );
     }
 
@@ -571,7 +609,7 @@ class _NeonRobotFacePainter extends CustomPainter {
     // Happy eyes (blink squashes them) + smile + blush.
     final blinkScale = 1.0 - 0.8 * blinkAmountFor(blinkCycle.value);
     final cyan = Paint()
-      ..color = const Color(0xFF22D3EE)
+      ..color = const Color(0xFFFF2E93)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2.5
       ..strokeCap = StrokeCap.round;
@@ -613,7 +651,7 @@ class SwashUnderline extends StatelessWidget {
   const SwashUnderline({
     super.key,
     this.width = 90,
-    this.color = const Color(0xFFA855F7),
+    this.color = const Color(0xFFEC4899),
   });
 
   @override
@@ -664,7 +702,7 @@ class OrbitRing extends StatelessWidget {
     required this.width,
     required this.height,
     this.tilt = -0.25,
-    this.color = const Color(0xFFA855F7),
+    this.color = const Color(0xFFEC4899),
   });
 
   @override

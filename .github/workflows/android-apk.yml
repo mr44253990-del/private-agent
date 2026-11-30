@@ -13,6 +13,7 @@ on:
       - "feature/rakib-assistant-v2"
       - "feature/rakib-assistant-v3"
       - "feature/rakib-assistant-v4"
+      - "feature/rakib-assistant-v5"
 
 permissions:
   contents: read

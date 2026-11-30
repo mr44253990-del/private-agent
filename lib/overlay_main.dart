@@ -27,6 +27,7 @@ import 'widgets/assistant_avatar.dart';
 import 'widgets/live_waveform.dart';
 import 'widgets/message_bubble.dart';
 import 'widgets/neon_robot.dart';
+import 'widgets/pink_theme.dart';
 
 class OverlayApp extends StatefulWidget {
   const OverlayApp({super.key});
@@ -60,6 +61,8 @@ class _OverlayAppState extends State<OverlayApp> {
   LiveVoiceController? _liveController;
   bool _liveActive = false;
   bool _liveConnecting = false;
+  // Phase 5 item 7: who is speaking — same pink/cyan glow as Home.
+  LiveSpeaker _liveSpeaker = LiveSpeaker.none;
   String _liveStatus = '';
   String _liveError = '';
   String _livePartial = '';
@@ -353,6 +356,7 @@ class _OverlayAppState extends State<OverlayApp> {
     );
     controller.onTranscript = (text, isFinal, isUser) {
       if (!mounted) return;
+      _liveSpeaker = isUser ? LiveSpeaker.user : LiveSpeaker.assistant;
       setState(() {
         if (isUser) {
           if (isFinal && text.isNotEmpty) _pushLiveLine('You: $text');
@@ -440,6 +444,7 @@ class _OverlayAppState extends State<OverlayApp> {
         _liveConnecting = false;
         _liveStatus = 'Live stopped.';
         _livePartial = '';
+        _liveSpeaker = LiveSpeaker.none;
       });
     }
   }
@@ -846,11 +851,17 @@ class _OverlayAppState extends State<OverlayApp> {
         children: [
           Row(
             children: [
-              LiveAssistantAvatar(
-                size: 46,
-                style: _avatarStyle,
-                accent: _avatarAccent,
-                customImagePath: _avatarCustomImage,
+              // Phase 5 item 7: same voice glow as Home, even minimised.
+              VoiceGlow(
+                size: 58,
+                speaker: _liveSpeaker,
+                active: _liveActive,
+                child: LiveAssistantAvatar(
+                  size: 46,
+                  style: _avatarStyle,
+                  accent: _avatarAccent,
+                  customImagePath: _avatarCustomImage,
+                ),
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -964,14 +975,14 @@ class _OverlayAppState extends State<OverlayApp> {
                 _liveButton(
                   label: 'Open Settings',
                   icon: Icons.settings_rounded,
-                  color: const Color(0xFF7C3AED),
+                  color: const Color(0xFFEC4899),
                   onTap: _openMainApp,
                 )
               else if (!_liveActive && _liveError.isNotEmpty)
                 _liveButton(
                   label: 'Retry',
                   icon: Icons.refresh_rounded,
-                  color: const Color(0xFF7C3AED),
+                  color: const Color(0xFFEC4899),
                   onTap: () async {
                     setState(() => _liveError = '');
                     await _startLive();
@@ -1178,11 +1189,17 @@ class _OverlayAppState extends State<OverlayApp> {
           padding: const EdgeInsets.all(12),
           child: Row(
             children: [
-              LiveAssistantAvatar(
-                size: 46,
-                style: _avatarStyle,
-                accent: _avatarAccent,
-                customImagePath: _avatarCustomImage,
+              // Phase 5 item 7: same voice glow as Home, even minimised.
+              VoiceGlow(
+                size: 58,
+                speaker: _liveSpeaker,
+                active: _liveActive,
+                child: LiveAssistantAvatar(
+                  size: 46,
+                  style: _avatarStyle,
+                  accent: _avatarAccent,
+                  customImagePath: _avatarCustomImage,
+                ),
               ),
               const SizedBox(width: 10),
               Expanded(

@@ -1,7 +1,11 @@
 package com.orailnoor.privateagent
 
+import android.app.role.RoleManager
+import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -26,12 +30,21 @@ class MainActivity : FlutterActivity() {
         intent?.getStringExtra("google_live_api_key")?.let {
             debugLiveApiKey = it
         }
+        // Phase 5 item 8: launched by the default-assistant service
+        // (long-press home) — Dart consumes this once on startup and
+        // auto-connects Live with voice on.
+        if (intent?.getBooleanExtra("assistant_launch", false) == true) {
+            assistantLaunchPending = true
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         intent.getStringExtra("google_live_api_key")?.let {
             debugLiveApiKey = it
+        }
+        if (intent.getBooleanExtra("assistant_launch", false)) {
+            assistantLaunchPending = true
         }
     }
 
@@ -48,6 +61,11 @@ class MainActivity : FlutterActivity() {
         /// when BuildConfig.DEBUG is true; always null in release.
         @Volatile
         var debugLiveApiKey: String? = null
+
+        /// Phase 5 item 8: set when the app was opened by the assistant
+        /// service; consumed once by Dart (`consumeAssistantLaunch`).
+        @Volatile
+        var assistantLaunchPending: Boolean = false
 
         fun registerTelegramChannel(flutterEngine: FlutterEngine, context: android.content.Context) {
             MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.privateagent/telegram")
@@ -86,6 +104,69 @@ class MainActivity : FlutterActivity() {
                             } else {
                                 result.success(null)
                             }
+                        }
+
+                        // Phase 5 item 8: is Rakib Assistant the system
+                        // default assistant? (RoleManager, API 29+; false
+                        // below that — never faked.)
+                        "isDefaultAssistant" -> {
+                            var held = false
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                try {
+                                    val rm = context.getSystemService(Context.ROLE_SERVICE) as RoleManager
+                                    held = rm.isRoleHeld(RoleManager.ROLE_ASSISTANT)
+                                } catch (_) {}
+                            }
+                            result.success(held)
+                        }
+
+                        // Phase 5 item 8: open the system voice-input
+                        // settings where the user picks the default
+                        // assistant (the app cannot set itself).
+                        "openVoiceInputSettings" -> {
+                            val intent = Intent(Settings.ACTION_VOICE_INPUT_SETTINGS)
+                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            context.startActivity(intent)
+                            result.success(true)
+                        }
+
+                        // Phase 5 item 9: all-files access (File Manager).
+                        "isAllFilesAccessGranted" -> {
+                            val granted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                Environment.isExternalStorageManager()
+                            } else {
+                                true
+                            }
+                            result.success(granted)
+                        }
+                        "openAllFilesSettings" -> {
+                            val intent = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            try {
+                                context.startActivity(intent)
+                            } catch (_) {
+                                val fallback = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}"))
+                                fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                context.startActivity(fallback)
+                            }
+                            result.success(true)
+                        }
+
+                        // Phase 5 item 6: Always-on Live foreground service.
+                        "startLiveForeground" -> {
+                            LiveForegroundService.start(context)
+                            result.success(true)
+                        }
+                        "stopLiveForeground" -> {
+                            LiveForegroundService.stop(context)
+                            result.success(true)
+                        }
+
+                        // Phase 5 item 8: consume the assistant-launch flag.
+                        "consumeAssistantLaunch" -> {
+                            val pending = assistantLaunchPending
+                            assistantLaunchPending = false
+                            result.success(pending)
                         }
 
                         // Phase 2: minimise-to-bubble. The Dart side shows

@@ -21,7 +21,9 @@ import '../widgets/assistant_avatar.dart';
 import '../widgets/live_waveform.dart';
 import '../widgets/message_bubble.dart';
 import '../widgets/neon_robot.dart';
+import '../widgets/pink_theme.dart';
 import '../widgets/zero_gravity_float.dart';
+import '../services/native_assistant.dart';
 import '../services/telegram_service.dart';
 import '../services/chat_history_service.dart';
 import '../services/notification_service.dart';
@@ -88,11 +90,34 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   // show every suggestion pill (default: the two from the picture).
   bool _showAllSuggestions = false;
 
+  // Phase 5: scroll collapse (item 10) — scrolling down hides the top
+  // bar/profile card smoothly; scrolling back up brings them back.
+  bool _headerCollapsed = false;
+  // Phase 5 item 7: who is speaking in Live — drives the glow colour.
+  LiveSpeaker _liveSpeaker = LiveSpeaker.none;
+  // Phase 5 items 3+4: thinking watchdog + action progress card state.
+  // _isLoading is ONLY the "thinking" phase (waiting for model text);
+  // it is cleared the moment text arrives, before any action runs, so
+  // it can never stick forever. The action itself is _actionInProgress.
+  Timer? _thinkingWatchdog;
+  bool _actionInProgress = false;
+  String _actionLabel = '';
+  // Phase 5 item 5: auto-connect Live once per launch (or on assistant
+  // launch) when a key is configured.
+  bool _autoConnectAttempted = false;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _telegramService = TelegramService(_actionHandler, _aiService);
+    _scrollController.addListener(() {
+      if (!_scrollController.hasClients) return;
+      final collapsed = _scrollController.offset > 90;
+      if (collapsed != _headerCollapsed && mounted) {
+        setState(() => _headerCollapsed = collapsed);
+      }
+    });
     _initServices();
     _startOverlayHistorySync();
     // Register as the handler for overlay bubble tasks
@@ -158,6 +183,65 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (mounted) {
       setState(() {});
     }
+
+    // Phase 5 item 5+8: auto-connect Live when a key is configured
+    // (e.g. just saved in Settings), and when the app was opened by
+    // the default-assistant gesture (long-press home).
+    final assistantLaunch = await NativeAssistant.consumeAssistantLaunch();
+    unawaited(
+      _maybeAutoConnectLive(fromAssistantLaunch: assistantLaunch),
+    );
+  }
+
+  /// Phase 5 item 5 — auto-connect Live + turn voice ON automatically
+  /// when the provider is configured. Runs once per launch (a manual
+  /// stop is respected), plus on every assistant launch. Never runs
+  /// without a key: an unconfigured provider is not retried, and a
+  /// failed attempt reports its honest error in _toggleLive.
+  Future<void> _maybeAutoConnectLive({bool fromAssistantLaunch = false}) async {
+    if (_autoConnectAttempted && !fromAssistantLaunch) return;
+    if (_liveActive || _liveConnecting) return;
+    if (!_liveSettings.autoConnectLive && !fromAssistantLaunch) return;
+    if (!await _liveSettings.isConfigured) return;
+    _autoConnectAttempted = true;
+    if (!_voiceSettings.handsFree) {
+      _voiceSettings.handsFree = true;
+      await _voiceSettings.save();
+      await _voiceEngine?.startHandsFree();
+      await _notificationService.showListeningNotification();
+      if (mounted) setState(() => _isListening = true);
+    }
+    await _toggleLive();
+  }
+
+  /// Phase 5 item 3 — thinking watchdog: if "Thinking…" is still up
+  /// after 90 s something is stuck (stream never closed / action never
+  /// returned). Clear it, stop the task, and say so — the indicator
+  /// must never spin forever.
+  void _startThinkingWatchdog() {
+    _cancelThinkingWatchdog();
+    _thinkingWatchdog = Timer(const Duration(seconds: 90), () {
+      if (!mounted || !_isLoading) return;
+      _actionHandler.cancelTask();
+      AvatarStateService.instance.idle();
+      setState(() {
+        _isLoading = false;
+        _actionInProgress = false;
+        _messages.add(
+          ChatMessage(
+            role: 'assistant',
+            content:
+                'That took too long — I stopped waiting. Please try again.',
+          ),
+        );
+      });
+      _scrollToBottom();
+    });
+  }
+
+  void _cancelThinkingWatchdog() {
+    _thinkingWatchdog?.cancel();
+    _thinkingWatchdog = null;
   }
 
   Future<void> _loadAvatarPrefs() async {
@@ -192,6 +276,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     await _loadAvatarPrefs();
     await _browser.load();
     if (mounted) setState(() {});
+    // Phase 5 item 5: a key saved in Settings takes effect on the
+    // whole home page immediately — Home auto-connects Live now.
+    unawaited(_maybeAutoConnectLive());
   }
 
   /// Minimise to the floating avatar bubble (Phase 1 item (f)).
@@ -306,6 +393,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _messages.add(userMessage);
       _isLoading = true;
     });
+    _startThinkingWatchdog();
     _updateOverlayState();
     _textController.clear();
     _scrollToBottom();
@@ -371,6 +459,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         }
       }
       await ttsController.close();
+      // Phase 5 item 3 — ROOT CAUSE of stuck "Thinking…": _isLoading
+      // used to stay true through the whole (potentially long) action
+      // execution, and the avatar stayed in "thinking" too. The model
+      // has answered now, so thinking ends HERE, before any action
+      // runs; the action gets its own progress card instead.
+      _cancelThinkingWatchdog();
+      AvatarStateService.instance.idle();
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
       await _saveSession();
       if (mounted) {
         setState(() => _lastAssistantSpeech = accumulated.trim());
@@ -383,11 +481,22 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
       if (action != null) {
         // If it's an action, we remove the raw JSON message from display
+        // (Phase 5 item 4: raw JSON/code NEVER appears in chat).
         setState(() {
           _messages.removeAt(assistantIndex);
         });
 
         await _showTaskProgressOverlay('Starting: ${text.trim()}');
+
+        // Phase 5 item 4: slim "doing X…" progress card while the
+        // action runs; progress updates the card label, never the chat.
+        final actionLabel = friendlyActionLabel(action.action, action.params);
+        if (mounted) {
+          setState(() {
+            _actionInProgress = true;
+            _actionLabel = actionLabel;
+          });
+        }
 
         // Execute the action (pass aiService for multi-step tasks)
         final result = await _actionHandler.execute(
@@ -402,27 +511,32 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             AppLog.info('HomeScreen', 'Task progress', msg);
             _sendOverlayEvent('OVERLAY_PROGRESS', msg);
             if (mounted) {
-              setState(() {
-                _messages.add(
-                  ChatMessage(role: 'assistant', content: '⏳ $msg'),
-                );
-              });
-              _scrollToBottom();
+              setState(() => _actionLabel = friendlyActionText(msg));
             }
           },
         );
 
+        if (mounted) {
+          setState(() => _actionInProgress = false);
+        }
+        // Phase 5 item 4: clean "✓ Done — <what happened>" result card.
+        // action.response / result.details are stripped of any raw JSON.
+        final friendlyDetail = result.success
+            ? friendlyActionText(
+                action.response.isNotEmpty
+                    ? action.response
+                    : result.details,
+                fallback: 'Done.',
+              )
+            : friendlyActionText(
+                result.details,
+                fallback: 'Something went wrong.',
+              );
         setState(() {
           _messages.add(
             ChatMessage(
               role: 'assistant',
-              content: result.success
-                  ? (action.response.isNotEmpty
-                        ? action.response
-                        : (result.details ?? 'Done.'))
-                  : (action.response.isNotEmpty
-                        ? '${action.response}\n\n⚠️ ${result.details}'
-                        : '⚠️ ${result.details}'),
+              content: friendlyDetail,
               actionResult: result,
             ),
           );
@@ -453,8 +567,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _loadRecentTasks();
       }
     } catch (e) {
+      _cancelThinkingWatchdog();
       if (mounted) {
         setState(() {
+          _actionInProgress = false;
           if (_messages.isNotEmpty && _messages.length > assistantIndex) {
             _messages.removeAt(assistantIndex);
           }
@@ -467,9 +583,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         });
       }
     } finally {
+      // Phase 5 item 3: thinking is ALWAYS cleared here — even if the
+      // stream threw, the action failed, or the widget is mid-dispose
+      // checks above. No path leaves "Thinking…" spinning.
+      _cancelThinkingWatchdog();
+      AvatarStateService.instance.idle();
       if (mounted) {
         setState(() {
           _isLoading = false;
+          _actionInProgress = false;
         });
         _scrollToBottom();
         _updateOverlayState();
@@ -546,6 +668,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Future<void> _toggleLive() async {
     if (_liveActive) {
       await _liveController?.stop();
+      // Phase 5 item 6: the always-on foreground service ends with
+      // the session.
+      await NativeAssistant.stopLiveForegroundService();
       // Phase 4 notifications: the live-session notification ends with
       // the session.
       await _notificationService.cancelLiveSessionNotification();
@@ -555,6 +680,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _liveConnecting = false;
         _liveStatus = 'Live stopped.';
         _livePartial = '';
+        _liveSpeaker = LiveSpeaker.none;
       });
       return;
     }
@@ -565,6 +691,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
     controller.onTranscript = (text, isFinal, isUser) {
       if (!mounted) return;
+      // Phase 5 item 7: track who is speaking for the glow colour
+      // (user = pink, assistant = cyan) + the transcript below.
+      _liveSpeaker =
+          isUser ? LiveSpeaker.user : LiveSpeaker.assistant;
       setState(() {
         if (isUser) {
           if (text.isNotEmpty) _lastUserSpeech = text;
@@ -642,6 +772,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           _liveActive = true;
           _liveConnecting = false;
         });
+        // Phase 5 item 6: Always-on Live — hold the session alive in
+        // the background with a microphone foreground service, so
+        // minimising the app never drops the conversation.
+        if (_liveSettings.alwaysOnLive) {
+          await NativeAssistant.startLiveForegroundService();
+        }
         // Phase 4 notifications: ongoing live-session notification
         // (model + status, End button). The End action routes back
         // here through the service's static callback.
@@ -732,6 +868,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _thinkingWatchdog?.cancel();
     _overlayHistoryTimer?.cancel();
     _textController.dispose();
     _scrollController.dispose();
@@ -745,6 +882,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     setState(() {
       _appLifecycleState = state;
     });
+    // Phase 5 item 6: Always-on Live (default ON) keeps the session
+    // alive when the app is backed/minimised. With the toggle OFF the
+    // app goes back to normal mode: minimising ends the live session.
+    if (state == AppLifecycleState.paused &&
+        _liveActive &&
+        !_liveSettings.alwaysOnLive) {
+      unawaited(_toggleLive());
+    }
     if (state == AppLifecycleState.resumed) {
       _startOverlayHistorySync();
       unawaited(_handleAppForegrounded());
@@ -864,7 +1009,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     const isDark = true;
 
     return Scaffold(
-      backgroundColor: const Color(0xFF05030D),
+      backgroundColor: const Color(0xFF07030C),
       appBar: AppBar(
         systemOverlayStyle: SystemUiOverlayStyle.light,
         // Picture top bar: "Rakib" in purple gradient + "Assistant" in
@@ -879,7 +1024,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               children: [
                 ShaderMask(
                   shaderCallback: (bounds) => const LinearGradient(
-                    colors: [Color(0xFFC084FC), Color(0xFF7C3AED)],
+                    colors: [Color(0xFFF9A8D4), Color(0xFFEC4899)],
                   ).createShader(bounds),
                   child: const Text(
                     'Rakib',
@@ -904,7 +1049,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 const Icon(
                   Icons.auto_awesome_rounded,
                   size: 15,
-                  color: Color(0xFFC084FC),
+                  color: Color(0xFFF9A8D4),
                 ),
               ],
             ),
@@ -931,6 +1076,45 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           ),
         ),
         actions: [
+          // Phase 5 picture: crown button top-right. It toggles
+          // Always-on Live (the premium always-listening mode): pink
+          // and glowing while ON, dim while OFF.
+          Container(
+            margin: const EdgeInsets.only(right: 4),
+            decoration: BoxDecoration(
+              color: _liveSettings.alwaysOnLive
+                  ? PinkTheme.pink.withOpacity(0.25)
+                  : Colors.white.withOpacity(0.07),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: _liveSettings.alwaysOnLive
+                    ? PinkTheme.pink.withOpacity(0.6)
+                    : Colors.white.withOpacity(0.14),
+              ),
+            ),
+            child: IconButton(
+              icon: Icon(
+                Icons.workspace_premium_rounded,
+                color: _liveSettings.alwaysOnLive
+                    ? PinkTheme.lightPink
+                    : Colors.white70,
+                size: 20,
+              ),
+              tooltip: _liveSettings.alwaysOnLive
+                  ? 'Always-on Live ON — tap to turn off'
+                  : 'Always-on Live OFF — tap to turn on',
+              onPressed: () async {
+                _liveSettings.alwaysOnLive = !_liveSettings.alwaysOnLive;
+                await _liveSettings.save();
+                if (mounted) setState(() {});
+                if (!_liveSettings.alwaysOnLive && _liveActive) {
+                  await NativeAssistant.stopLiveForegroundService();
+                }
+              },
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+            ),
+          ),
           Container(
             margin: const EdgeInsets.only(right: 8),
             decoration: BoxDecoration(
@@ -987,11 +1171,24 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
           Column(
             children: [
-              // Hero: avatar + live status + quick actions (Phase 1 item (b))
-              _buildHeroHeader(isDark),
+              // Phase 5 item 10: scrolling down collapses the top
+              // elements (profile card + Agent pill) smoothly; scrolling
+              // back up brings them back.
+              AnimatedSize(
+                duration: const Duration(milliseconds: 300),
+                curve: Curves.easeInOut,
+                child: _headerCollapsed
+                    ? const SizedBox.shrink()
+                    : Column(
+                        children: [
+                          // Hero: avatar + live status + quick actions (Phase 1 item (b))
+                          _buildHeroHeader(isDark),
 
-              // Glowing Agent pill + relay/live status (Phase 2)
-              _buildModeSelector(isDark),
+                          // Glowing Agent pill + relay/live status (Phase 2)
+                          _buildModeSelector(isDark),
+                        ],
+                      ),
+              ),
 
               // Phase 3 compact live card — only while a live session is
               // active or connecting: small avatar, LIVE pill, live
@@ -1087,6 +1284,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       ),
               ),
 
+              // Phase 5 item 4: slim "doing X…" progress card while an
+              // action runs (thinking is already over by then).
+              if (_actionInProgress)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                  child: ActionStatusCard(label: _actionLabel),
+                ),
+
               // Think loading indicator
               if (_isLoading)
                 Padding(
@@ -1103,7 +1308,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         child: CircularProgressIndicator(
                           strokeWidth: 2,
                           valueColor: AlwaysStoppedAnimation<Color>(
-                            Colors.indigoAccent,
+                            PinkTheme.hotPink,
                           ),
                         ),
                       ),
@@ -1169,16 +1374,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         decoration: BoxDecoration(
           gradient: LinearGradient(
             colors: isDark
-                ? [const Color(0xFF2A1B52), const Color(0xFF1B1533)]
+                ? [const Color(0xFF3A0F28), const Color(0xFF1B1533)]
                 : [const Color(0xFFF3EFFF), const Color(0xFFEDE9FE)],
           ),
           borderRadius: BorderRadius.circular(20),
           border: Border.all(
-            color: Colors.redAccent.withOpacity(0.5),
+            color: PinkTheme.pink.withOpacity(0.55),
           ),
           boxShadow: [
             BoxShadow(
-              color: const Color(0xFF7C3AED).withOpacity(0.25),
+              color: const Color(0xFFEC4899).withOpacity(0.25),
               blurRadius: 14,
               offset: const Offset(0, 4),
             ),
@@ -1249,7 +1454,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                 fontSize: 12,
                                 fontWeight: FontWeight.w700,
                                 color: isDark
-                                    ? const Color(0xFFC4B5FD)
+                                    ? const Color(0xFFF9A8D4)
                                     : const Color(0xFF6D28D9),
                               ),
                             ),
@@ -1329,12 +1534,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           gradient: const LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
-            colors: [Color(0xFF60A5FA), Color(0xFF7C3AED), Color(0xFFA855F7)],
+            colors: [Color(0xFFF472B6), Color(0xFFEC4899), Color(0xFFF472B6)],
           ),
           borderRadius: BorderRadius.circular(22),
           boxShadow: [
             BoxShadow(
-              color: const Color(0xFF7C3AED).withOpacity(0.45),
+              color: const Color(0xFFEC4899).withOpacity(0.45),
               blurRadius: 18,
               offset: const Offset(0, 4),
             ),
@@ -1346,7 +1551,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             gradient: const LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
-              colors: [Color(0xFF14102B), Color(0xFF1E1445)],
+              colors: [Color(0xFF1A0B18), Color(0xFF2A0F24)],
             ),
             borderRadius: BorderRadius.circular(21),
           ),
@@ -1361,12 +1566,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
                       border: Border.all(
-                        color: const Color(0xFF7C3AED).withOpacity(0.7),
+                        color: const Color(0xFFEC4899).withOpacity(0.7),
                         width: 1.5,
                       ),
                       boxShadow: [
                         BoxShadow(
-                          color: const Color(0xFF7C3AED).withOpacity(0.4),
+                          color: const Color(0xFFEC4899).withOpacity(0.4),
                           blurRadius: 10,
                         ),
                       ],
@@ -1390,7 +1595,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         color: Colors.green,
                         shape: BoxShape.circle,
                         border: Border.all(
-                          color: const Color(0xFF14102B),
+                          color: const Color(0xFF1A0B18),
                           width: 2,
                         ),
                       ),
@@ -1488,7 +1693,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     ? Icons.mic_rounded
                     : Icons.mic_off_rounded,
                 color: _voiceSettings.handsFree
-                    ? const Color(0xFFC084FC)
+                    ? const Color(0xFFF9A8D4)
                     : Colors.white,
                 tooltip: _liveActive
                     ? 'Live is on — the live session handles the mic'
@@ -1616,7 +1821,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       fontSize: 13.5,
     );
     final headerStyle = TextStyle(
-      color: isDark ? Colors.white : const Color(0xFF1E293B),
+      color: isDark ? Colors.white : const Color(0xFF2A0F24),
       fontSize: 17,
       fontWeight: FontWeight.w900,
       letterSpacing: -0.5,
@@ -1789,7 +1994,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                             color: isCurrent
                                 ? (isDark
                                       ? Colors.white
-                                      : const Color(0xFF1E293B))
+                                      : const Color(0xFF2A0F24))
                                 : null,
                           ),
                         ),
@@ -1881,7 +2086,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             top: -140,
             left: -60,
             size: 420,
-            color: Color(0xFF7C3AED),
+            color: Color(0xFFEC4899),
             opacity: 0.28,
           ),
           // Blue nebula, bottom right.
@@ -1889,7 +2094,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             bottom: 40,
             right: -110,
             size: 380,
-            color: Color(0xFF2563EB),
+            color: Color(0xFFDB2777),
             opacity: 0.22,
           ),
           // Violet glow behind the robot stage.
@@ -1897,7 +2102,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             top: 240,
             left: 60,
             size: 300,
-            color: Color(0xFFA855F7),
+            color: Color(0xFFF472B6),
             opacity: 0.14,
           ),
         ],
@@ -1925,7 +2130,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   width: 220,
                   height: 26,
                   tilt: 0.14,
-                  color: Color(0xFF38BDF8),
+                  color: Color(0xFFFF2E93),
                 ),
                 Container(
                   margin: const EdgeInsets.symmetric(vertical: 6),
@@ -1935,7 +2140,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   ),
                   decoration: BoxDecoration(
                     gradient: const LinearGradient(
-                      colors: [Color(0xFF7C3AED), Color(0xFFA855F7)],
+                      colors: [Color(0xFFEC4899), Color(0xFFF472B6)],
                     ),
                     borderRadius: BorderRadius.circular(30),
                     border: Border.all(
@@ -1944,7 +2149,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     ),
                     boxShadow: [
                       BoxShadow(
-                        color: const Color(0xFF7C3AED).withOpacity(0.65),
+                        color: const Color(0xFFEC4899).withOpacity(0.65),
                         blurRadius: 22,
                         spreadRadius: 2,
                         offset: const Offset(0, 4),
@@ -2020,11 +2225,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 ),
                 decoration: BoxDecoration(
                   color: isDark
-                      ? const Color(0xFF1E293B)
+                      ? const Color(0xFF2A0F24)
                       : const Color(0xFFF1F5F9),
                   borderRadius: BorderRadius.circular(18),
                   border: Border.all(
-                    color: const Color(0xFF7C3AED).withOpacity(0.25),
+                    color: const Color(0xFFEC4899).withOpacity(0.25),
                   ),
                 ),
                 child: Row(
@@ -2033,7 +2238,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     const Icon(
                       Icons.person_rounded,
                       size: 16,
-                      color: Color(0xFF7C3AED),
+                      color: Color(0xFFEC4899),
                     ),
                     const SizedBox(width: 6),
                     Flexible(
@@ -2051,35 +2256,45 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             child: Stack(
               alignment: Alignment.center,
               children: [
-                // Purple orbit rings around the robot (reference picture).
+                // Phase 5: animated pink shimmer behind the robot.
+                const PinkShimmerGlow(size: 300),
+                // Pink orbit rings around the robot (reference picture).
                 const OrbitRing(width: 300, height: 64, tilt: -0.18),
                 const OrbitRing(
                   width: 260,
                   height: 50,
                   tilt: 0.16,
-                  color: Color(0xFF38BDF8),
+                  color: Color(0xFFFF2E93),
                 ),
                 // Phase 4 home redesign: the neon robot from the picture
                 // (custom-painted, waving, glowing "R", platform). A
                 // custom user photo still wins if one is set.
                 // Phase 4: gentle zero-gravity drift — the avatar bobs
                 // softly so the home feels alive (visuals unchanged).
-                ZeroGravityFloat(
-                  amplitude: 3,
-                  duration: const Duration(milliseconds: 3600),
-                  child: _avatarCustomImage != null
-                      ? LiveAssistantAvatar(
-                          size: 150,
-                          style: _avatarStyle,
-                          accent: _avatarAccent,
-                          customImagePath: _avatarCustomImage,
-                        )
-                      : ValueListenableBuilder<AvatarState>(
-                          valueListenable:
-                              AvatarStateService.instance.state,
-                          builder: (_, state, __) =>
-                              NeonRobot(size: 152, state: state),
-                        ),
+                // Phase 5 item 7: live-voice glow — pink while the USER
+                // speaks, cyan while the ASSISTANT speaks; the transcript
+                // shows below in the voice bubble.
+                VoiceGlow(
+                  size: 210,
+                  speaker: _liveSpeaker,
+                  active: _liveActive,
+                  child: ZeroGravityFloat(
+                    amplitude: 3,
+                    duration: const Duration(milliseconds: 3600),
+                    child: _avatarCustomImage != null
+                        ? LiveAssistantAvatar(
+                            size: 150,
+                            style: _avatarStyle,
+                            accent: _avatarAccent,
+                            customImagePath: _avatarCustomImage,
+                          )
+                        : ValueListenableBuilder<AvatarState>(
+                            valueListenable:
+                                AvatarStateService.instance.state,
+                            builder: (_, state, __) =>
+                                NeonRobot(size: 152, state: state),
+                          ),
+                  ),
                 ),
                 Positioned(
                   left: 6,
@@ -2167,16 +2382,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               decoration: BoxDecoration(
                 gradient: LinearGradient(
                   colors: isDark
-                      ? [const Color(0xFF241B4D), const Color(0xFF1B1533)]
+                      ? [const Color(0xFF3A0F28), const Color(0xFF1B1533)]
                       : [const Color(0xFFF3EFFF), const Color(0xFFEDE9FE)],
                 ),
                 borderRadius: BorderRadius.circular(22),
                 border: Border.all(
-                  color: const Color(0xFF7C3AED).withOpacity(0.45),
+                  color: const Color(0xFFEC4899).withOpacity(0.45),
                 ),
                 boxShadow: [
                   BoxShadow(
-                    color: const Color(0xFF7C3AED).withOpacity(0.25),
+                    color: const Color(0xFFEC4899).withOpacity(0.25),
                     blurRadius: 16,
                     offset: const Offset(0, 4),
                   ),
@@ -2186,7 +2401,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 children: [
                   const Icon(
                     Icons.graphic_eq_rounded,
-                    color: Color(0xFFA855F7),
+                    color: Color(0xFFF472B6),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
@@ -2262,11 +2477,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
                 color: isDark
-                    ? const Color(0xFF151129)
+                    ? const Color(0xFF1A0B18)
                     : const Color(0xFFF8F7FF),
                 borderRadius: BorderRadius.circular(18),
                 border: Border.all(
-                  color: const Color(0xFF7C3AED).withOpacity(0.4),
+                  color: const Color(0xFFEC4899).withOpacity(0.4),
                 ),
               ),
               child: Column(
@@ -2276,7 +2491,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     children: [
                       const Icon(
                         Icons.public_rounded,
-                        color: Color(0xFF7C3AED),
+                        color: Color(0xFFEC4899),
                       ),
                       const SizedBox(width: 8),
                       const Text(
@@ -2434,14 +2649,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// picture pills (YouTube / Call Mom). Tapping a pill runs it.
   Widget _buildEmptyState(bool isDark) {
     final word = neonTimeOfDayWord(DateTime.now());
-    final suggestions = [
-      'Open YouTube and search for cats',
-      'Call Mom',
-      'Set volume to 80%',
-      'What\'s on my screen?',
-    ];
+    // Phase 5 item 10: suggestions are context-aware (time of day,
+    // recent tasks, live state) and always include the picture's three
+    // pills — YouTube cats, Call Mom, Fun with AI.
+    final suggestions = smartSuggestions(
+      now: DateTime.now(),
+      recentTasks: _recentTasks,
+      liveActive: _liveActive,
+    );
 
     return SingleChildScrollView(
+      controller: _scrollController,
       physics: const BouncingScrollPhysics(),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
@@ -2472,8 +2690,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           shaderCallback: (bounds) =>
                               const LinearGradient(
                                 colors: [
-                                  Color(0xFFC084FC),
-                                  Color(0xFFA855F7),
+                                  Color(0xFFF9A8D4),
+                                  Color(0xFFF472B6),
                                 ],
                               ).createShader(bounds),
                           child: Text(
@@ -2516,7 +2734,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         ),
                         TextSpan(
                           text: 'I help you?',
-                          style: TextStyle(color: Color(0xFFC084FC)),
+                          style: TextStyle(color: Color(0xFFF9A8D4)),
                         ),
                       ],
                     ),
@@ -2534,7 +2752,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 color: Colors.white.withOpacity(0.05),
                 borderRadius: BorderRadius.circular(22),
                 border: Border.all(
-                  color: const Color(0xFF7C3AED).withOpacity(0.35),
+                  color: const Color(0xFFEC4899).withOpacity(0.35),
                 ),
               ),
               child: Column(
@@ -2567,7 +2785,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                               style: const TextStyle(
                                 fontSize: 13,
                                 fontWeight: FontWeight.w700,
-                                color: Color(0xFFC084FC),
+                                color: Color(0xFFF9A8D4),
                               ),
                             ),
                             const SizedBox(width: 2),
@@ -2576,7 +2794,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                   ? Icons.keyboard_arrow_up_rounded
                                   : Icons.arrow_forward_rounded,
                               size: 16,
-                              color: const Color(0xFFC084FC),
+                              color: const Color(0xFFF9A8D4),
                             ),
                           ],
                         ),
@@ -2584,43 +2802,36 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     ],
                   ),
                   const SizedBox(height: 12),
+                  // The picture's three pills in one row.
                   Row(
                     children: [
-                      Expanded(
-                        flex: 3,
-                        child: _suggestionPill(
-                          icon: Icons.smart_display_rounded,
-                          iconColor: Colors.redAccent,
-                          label: 'Open YouTube\nand search for cats',
-                          onTap: () =>
-                              _sendMessage('Open YouTube and search for cats'),
+                      for (int i = 0; i < 3 && i < suggestions.length; i++) ...[
+                        if (i > 0) const SizedBox(width: 8),
+                        Expanded(
+                          child: _suggestionPill(
+                            icon: suggestions[i].icon,
+                            iconColor: suggestions[i].color,
+                            label: suggestions[i].label,
+                            onTap: () =>
+                                _sendMessage(suggestions[i].command),
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        flex: 2,
-                        child: _suggestionPill(
-                          icon: Icons.call_rounded,
-                          iconColor: Colors.blueAccent,
-                          label: 'Call Mom',
-                          onTap: () => _sendMessage('Call Mom'),
-                        ),
-                      ),
+                      ],
                     ],
                   ),
-                  if (_showAllSuggestions) ...[
+                  if (_showAllSuggestions && suggestions.length > 3) ...[
                     const SizedBox(height: 10),
                     Wrap(
                       spacing: 10,
                       runSpacing: 10,
                       children: suggestions
-                          .sublist(2)
+                          .sublist(3)
                           .map(
                             (s) => _suggestionPill(
-                              icon: Icons.auto_awesome_rounded,
-                              iconColor: const Color(0xFFC084FC),
-                              label: s,
-                              onTap: () => _sendMessage(s),
+                              icon: s.icon,
+                              iconColor: s.color,
+                              label: s.label,
+                              onTap: () => _sendMessage(s.command),
                             ),
                           )
                           .toList(),
@@ -2740,11 +2951,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         color: Colors.white.withOpacity(0.06),
         borderRadius: BorderRadius.circular(32),
         border: Border.all(
-          color: const Color(0xFF7C3AED).withOpacity(0.35),
+          color: const Color(0xFFEC4899).withOpacity(0.35),
         ),
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFF7C3AED).withOpacity(0.25),
+            color: const Color(0xFFEC4899).withOpacity(0.25),
             blurRadius: 18,
             offset: const Offset(0, 4),
           ),
@@ -2759,13 +2970,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               gradient: LinearGradient(
                 colors: _isListening
                     ? [Colors.redAccent, const Color(0xFFDC2626)]
-                    : [const Color(0xFFA855F7), const Color(0xFF7C3AED)],
+                    : [const Color(0xFFF472B6), const Color(0xFFEC4899)],
               ),
               boxShadow: [
                 BoxShadow(
                   color: (_isListening
                           ? Colors.redAccent
-                          : const Color(0xFF7C3AED))
+                          : const Color(0xFFEC4899))
                       .withOpacity(0.55),
                   blurRadius: 16,
                   spreadRadius: 2,
@@ -2843,11 +3054,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               gradient: const LinearGradient(
-                colors: [Color(0xFFA855F7), Color(0xFF7C3AED)],
+                colors: [Color(0xFFF472B6), Color(0xFFEC4899)],
               ),
               boxShadow: [
                 BoxShadow(
-                  color: const Color(0xFF7C3AED).withOpacity(0.55),
+                  color: const Color(0xFFEC4899).withOpacity(0.55),
                   blurRadius: 14,
                   spreadRadius: 1,
                 ),
