@@ -2587,6 +2587,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   Row(
                     children: [
                       Expanded(
+                        flex: 3,
                         child: _suggestionPill(
                           icon: Icons.smart_display_rounded,
                           iconColor: Colors.redAccent,
@@ -2597,6 +2598,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       ),
                       const SizedBox(width: 10),
                       Expanded(
+                        flex: 2,
                         child: _suggestionPill(
                           icon: Icons.call_rounded,
                           iconColor: Colors.blueAccent,
