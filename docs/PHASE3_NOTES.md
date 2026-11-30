@@ -147,3 +147,48 @@ the default-model expectation changed, per item 4).
 - ElevenLabs live flow not re-verified in Phase 3 (see §4).
 - Bubble drag + full-panel reopen on a real phone still need
   Rakibul's phone (same as Phase 2).
+
+## RunCloud verification + fixes found by screenshots (2026-11-30)
+
+Three RunCloud rounds (x86_64 Pixel, Android 16, debug dual-ABI build),
+fresh install each time: onboarding → permissions (a11y granted in
+system settings) → Local Server → Home. Zero FATAL in logs in all
+rounds. RunCloud spend for Phase 3 ≈ $0.19 ($4.60 → $4.41).
+
+Fixes found by looking at the screenshots (all in the v3 branch):
+- `b35426b`: floating icons overlapped the robot (stage 160px too
+  short for the 112px avatar + icons). Stage 160→190px, avatar
+  112→104px, icons moved to the corners (43px clearance).
+  Live-model label truncated to "Gemini Live · gem…" — live headers
+  now show the model id only; live screen widened 300→320px.
+- `f3e28bf`: Settings > Voice & Live showed overflow banners:
+  Live-model field overflowed by 221px ("gemini-3.8-live — GA —
+  default" in the closed field) and the STT field by 0.573px
+  ("System (Google — not private)"). Closed Live-model field now
+  shows the bare id via `selectedItemBuilder` (note stays in the
+  open menu, ellipsised); STT field is `isExpanded` + ellipsised.
+
+Verified on the final build (`f3e28bf`, CI 46361700578 green):
+- Home in light AND dark (Appearance → Dark): slim robot, icons
+  clear of the avatar, dark purple/blue Jarvis look — cute/premium.
+- Bubble: slim glassy purple tile with the robot; tap → compact
+  live screen (320x196) with "NOT LIVE" pill + "gemini-3.8-live" in
+  full + "Live voice is not set up yet — add an API key in
+  Settings > Voice & Live first." + Open Settings / Chat buttons.
+  No fake connection, no huge panel.
+- Settings > Voice & Live: provider "Google Gemini Live", model
+  "gemini-3.8-live", voice "Puck", no overflow banners.
+- "Test live connection" with no key: honest inline result
+  ("Not configured — no Gemini Live API key in Settings > Voice &
+  Live.") + same message as a SnackBar; no fake success.
+
+Final artifacts (head `f3e28bf`):
+- Debug APK, CI 46361700578: 172,619,304 B (name
+  rakib-assistant-debug.apk), SHA-256
+  3de616762210cf3cb4d9434f681875bebe9ca4808c17ee5dde23a4c07b227a51.
+- Release APK (arm64-only, R8), CI 46362957206: 61,125,000 B
+  (~58.3 MB), SHA-256
+  b783666a6335e211a3383cbc6f97e9ec9481c68bbe2e0251cfa2706521f9df06.
+  Release-mode but DEBUG-signed (no release keystore secret in the
+  repo; workflow builds plain `flutter build apk --release`) — will
+  NOT update over the Phase-1 install; uninstall first.
