@@ -136,6 +136,10 @@
                 android:name="android.voice_interaction"
                 android:resource="@xml/voice_interaction" />
         </service>
+        <service
+            android:name=".RakibVoiceInteractionSessionService"
+            android:exported="false"
+            android:permission="android.permission.BIND_VOICE_INTERACTION" />
 
         <!-- Accessibility Service for screen reading and UI automation -->
         <service

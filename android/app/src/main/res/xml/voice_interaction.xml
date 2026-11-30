@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Phase 5 item 8: voice interaction config for RakibVoiceInteractionService.
-     Sessions are created by RakibVoiceInteractionService.onNewSession. -->
+     Sessions are created by RakibVoiceInteractionSessionService.onNewSession. -->
 <voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:sessionService="com.orailnoor.privateagent.RakibVoiceInteractionSessionService"
     android:supportsAssist="true"
     android:supportsLaunchVoiceAssistFromKeyguard="true" />
