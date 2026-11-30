@@ -47,7 +47,12 @@ class MessageBubble extends StatelessWidget {
                   success: result.success,
                   detail: friendlyActionText(
                     message.content,
-                    fallback: result.details ?? 'Done.',
+                    // The fallback must be sanitised too — result.details
+                    // can itself be raw JSON; never let it through raw.
+                    fallback: friendlyActionText(
+                      result.details,
+                      fallback: 'Done.',
+                    ),
                   ),
                 ),
               ),

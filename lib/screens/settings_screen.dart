@@ -1419,7 +1419,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                 },
               ),
               const SizedBox(height: 12),
-              if (_liveSettings.provider == LiveProviderId.google)
+              if (_liveSettings.provider == LiveProviderId.google) ...[
                 TextField(
                   controller: _googleLiveKeyController,
                   decoration: _buildInputDecoration(
@@ -1429,7 +1429,21 @@ class _SettingsScreenState extends State<SettingsScreen>
                   ),
                   obscureText: true,
                 ),
-              if (_liveSettings.provider == LiveProviderId.openAi)
+                // Phase 5: the model version is shown right below the key
+                // field, so the user always sees which Live model the key
+                // will connect with (and its GA/legacy note).
+                const SizedBox(height: 6),
+                Text(
+                  'Model: ${_liveSettings.model}'
+                  '${LiveCatalog.modelNote(_liveSettings.provider, _liveSettings.model).isEmpty ? '' : ' — ${LiveCatalog.modelNote(_liveSettings.provider, _liveSettings.model)}'}'
+                  ' · Voice: ${_liveSettings.voice}',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+              if (_liveSettings.provider == LiveProviderId.openAi) ...[
                 TextField(
                   controller: _openAiKeyController,
                   decoration: _buildInputDecoration(
@@ -1439,6 +1453,17 @@ class _SettingsScreenState extends State<SettingsScreen>
                   ),
                   obscureText: true,
                 ),
+                const SizedBox(height: 6),
+                Text(
+                  'Model: ${_liveSettings.model}'
+                  '${LiveCatalog.modelNote(_liveSettings.provider, _liveSettings.model).isEmpty ? '' : ' — ${LiveCatalog.modelNote(_liveSettings.provider, _liveSettings.model)}'}'
+                  ' · Voice: ${_liveSettings.voice}',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
               if (_liveSettings.provider == LiveProviderId.deepgram)
                 const Text(
                   'Deepgram key is the "Deepgram API key (STT)" field in the Voice card above — the Voice Agent uses the same key.',
