@@ -44,7 +44,6 @@ class LiveVoiceController {
   final AudioRecorder _recorder = AudioRecorder();
   StreamSubscription<Uint8List>? _micSub;
   bool _running = false;
-  bool _userSpeaking = false;
   String _partialUser = '';
   String _partialModel = '';
 
@@ -81,7 +80,6 @@ class LiveVoiceController {
       if (isUser) {
         _partialUser = isFinal ? '' : _partialUser + text;
         if (isFinal) {
-          _userSpeaking = false;
           onTranscript?.call(text, true, true);
           if (settings.relayMode) onRelayText?.call('You: $text');
         } else {
@@ -139,11 +137,6 @@ class LiveVoiceController {
     _micSub = stream.listen(
       (chunk) {
         if (!_running && _session == null) return;
-        // Barge-in: mic audio while model audio plays stops playback.
-        // (Server VAD also interrupts; this is the local fast path.)
-        if (chunk.isNotEmpty) {
-          _userSpeaking = true;
-        }
         if (needs24k) {
           session.sendAudio(resample16kTo24k(chunk));
         } else {
