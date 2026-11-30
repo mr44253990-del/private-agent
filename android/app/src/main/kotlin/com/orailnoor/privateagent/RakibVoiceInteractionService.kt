@@ -26,7 +26,7 @@ class RakibVoiceInteractionService : VoiceInteractionService() {
         super.onReady()
     }
 
-    override fun onNewSession(args: Bundle?): VoiceInteractionSession {
+    override fun onNewSession(args: Bundle): VoiceInteractionSession {
         return Session(this)
     }
 
