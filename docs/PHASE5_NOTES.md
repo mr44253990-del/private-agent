@@ -180,21 +180,151 @@ state and shows the same glow + transcript.
 
 ## 11. Test results
 
-(TODO — fill in CI runs, APK, RunCloud rounds.)
+### CI (GitHub Actions, branch `feature/rakib-assistant-v5`)
+- Debug workflow `Android debug APK` — 6 runs, all green at the end.
+  Failures along the way (each fixed, re-pushed, re-run green):
+  - `46401247827` — 91 passed, 1 failed: the action-card fallback
+    (`result.details ?? 'Done.'`) was itself raw JSON
+    (`{"action": "open_app"}`); fixed by sanitising the fallback too
+    (`7fc587d`).
+  - `46401855976` — same test failed on the matcher: `find.textContaining('Done')`
+    matched both the card title and the detail; fixed by asserting the
+    exact title (`f649997`).
+  - `46403280514` — Kotlin build error: `catch (_)` needs a type
+    annotation in this toolchain; fixed to `catch (_: Exception)`
+    (`333e576`).
+  - `46405134126` — `'onNewSession' overrides nothing`: the method
+    takes a non-null `Bundle`; fixing the signature alone did not
+    help (`ebc8911`).
+  - `46407666993` — same error: `onNewSession` belongs to
+    `VoiceInteractionSessionService`, NOT `VoiceInteractionService`.
+    Fixed by splitting into the correct three classes
+    (`RakibVoiceInteractionService`,
+    `RakibVoiceInteractionSessionService` with `onNewSession`,
+    `RakibVoiceInteractionSession` with `onShow`) + manifest/XML
+    (`66997ed`).
+  - `46409769725` — **SUCCESS** (first green run).
+  - `46414444314` — **SUCCESS** (pill polish: smaller text, maxLines 3).
+  - `46417032535` — **SUCCESS** (pill polish: maxLines 4).
+  - `46420033535` — **SUCCESS** (pill polish: YouTube pill double
+    flex). Final commit `4db27ff`.
+- Release workflow `android-release.yml` (workflow_dispatch, arm64-only,
+  R8/shrunk) — `46411862838` SUCCESS (commit `135acff`),
+  `46417032038` SUCCESS (commit `e76cf60`), `46422367830` **SUCCESS**
+  (final commit `4db27ff`).
+- 92 tests pass in CI (91 pre-existing + Phase 5 additions in
+  `test/phase5_test.dart`: friendlyActionText/label, MessageBubble and
+  ActionStatusCard widget tests, VoiceGlow, smartSuggestions,
+  LiveSettings persistence).
+
+### Release APK (final, run 46422367830)
+- `~/workspace/exports/rakib-assistant-v5/run-46422367830/rakib-assistant-android-release-arm64/rakib-assistant-v2-arm64-release.apk`
+- Size 61,192,500 bytes (~58.35 MB) — same as Phase 4.
+- SHA-256 `ed3f68b9624c4fd2e14d45786af1fa70c6feab44089de9f44ceeccfcc416a406`
+  (matches CI `SHA256SUMS.txt`).
+- Package `com.orailnoor.privateagent`, versionCode 2200, versionName 2.0.0.
+- **Debug-signed** (CN=Android Debug, SHA-256 fingerprint
+  `D9:7C:40:75:F5:F6:52:A7:C0:92:C0:26:C3:57:17:1C:18:B4:C5:8F:CB:3A:43:43:1D:07:A1:40:90:72:73:62`).
+  Honest limit: no release keystore secret exists in CI, so each CI
+  runner generates a fresh debug keystore — the fingerprint differs
+  from run to run (earlier Phase 5 release: `16:4D:B2:8A:…`). The APK
+  will NOT update over any previous install; uninstall first.
+- Debug APK for emulator testing (run 46420033535):
+  `~/workspace/exports/rakib-assistant-v5/run-46420033535/rakib-assistant-android/rakib-assistant-debug.apk`,
+  172,714,139 bytes, SHA-256
+  `802c407196f02db29523912a12265bf6db9453499c6d8af7e7f74303ad0d8326`.
+
+### RunCloud (Pixel Android 16 x86_64, $0.02/min)
+- Credits: $3.86 at start → $3.566 at end (Phase 5 spend ~$0.29).
+  5 sessions; all released, `android list` empty at the end.
+  Credential name is `custom.run-cloud` (the `run-cloud` name 403s);
+  helper recreated at `/tmp/runcloud-auth.sh` after the VM restart
+  (npm `runcloud` 0.2.245 reinstalled). Sessions have a 60 s
+  inactivity timer — batch taps into one call and poll the
+  accessibility tree instead of reading screenshots between steps.
+- Session 1 (`da6f8679…`, debug run 46409769725): app launches cleanly
+  (no crash, zero FATAL in logcat). Onboarding completed: Screen
+  Control (Accessibility) granted in system Settings (shows "On"),
+  Mic/Overlay/Notifications already granted, Local Server provider
+  chosen, Finish Setup validated. **Pink home verified against the
+  reference picture** (`shot-13-home.png`, `shot-14-home-bottom.png`):
+  pink "RakibAssistant" title + subtitle, pink profile card with
+  crowned robot face, pink "Agent >" pill with orbit rings, centre
+  robot with gold crown + headphones + pink happy face + pink "R",
+  orbit rings, floating glass tiles, "Hello, good afternoon." /
+  "How can I help you?" (pink "help"), Suggestions card with the
+  picture's three pills, bottom bar with pink-ring mic, "Listening…"
+  waveform pill and pink send button. Genuinely close to the picture.
+  Two defects found: (1) the YouTube pill truncated to "YouTu…";
+  (2) the Settings "Assistant Avatar" preview still shows the old
+  Phase 4 robot (cyan eyes, yellow antenna) — that widget is the
+  separate user-customisable avatar, left as-is (see §12).
+- Session 1 also verified the Live card in Settings: "Model:
+  gemini-3.8-live — GA — default · Voice: Puck" below the key field,
+  "Always-on Live" ON (default), "Auto-connect Live when a key is
+  saved" ON (default).
+- Sessions 2–3: lost to the 60 s inactivity timer / lease expiry
+  while reading screenshots between steps; no auto-test result
+  captured. Lesson recorded above.
+- Session 4 (`614820a3…`, debug run 46414444314): home confirmed again;
+  the accessibility tree proved **scroll-collapse works** (item 10):
+  after scrolling the home, the top bar / profile card / Agent pill
+  collapse away. Pill fix round 1 (maxLines 3) still truncated
+  ("and sear…").
+- Session 5 (`de76969e…`, final debug run 46420033535): Finish
+  validation is slow on this emulator (home took ~15 s to appear after
+  the Finish tap — poll the tree, don't assume a fixed wait).
+  **Pill fix verified** (`shot-60-home.png`): "Open YouTube and search
+  for cats" now shows in full on two lines (double flex), "Call Mom"
+  and "Fun with AI" fully visible.
+  **Save → auto-test verified** (`shot-61-autotest.png`): a dummy key
+  typed into the Google Live key field (masked dots shown — the key
+  persisted in the field) triggered the auto-test, which ran 1 attempt
+  and reported, in plain words, both in the Live card banner and in
+  the result card below the Test button: "The live server closed the
+  connection without an error — the session was disconnected, not
+  rejected. This usually means the network or the provider ended the
+  session; the key was not reported as wrong. Tap Retry to try again."
+  plus "Tried (1 attempt): gemini-3.8-live" and "Server closed the
+  WebSocket before the ready signal (onDisconnected)." — i.e. the
+  `onDisconnected` wiring works end-to-end in the app, and a silent
+  server close is never blamed on the key. The emulator cannot
+  complete a real Live session (Phase 4's blackholed WebSocket), so
+  this failure is the expected honest outcome on RunCloud; the
+  in-app Live test itself did NOT pass, and is not claimed to have.
+- Thinking-indicator fix + action cards: covered by CI tests
+  (thinking ends when the model stream closes, 90 s watchdog,
+  action progress/done cards, no raw JSON). NOT exercised live on
+  the emulator (no chat LLM key configured there, so no action was
+  triggered on-device).
 
 ## 12. Not done / not tested
 
 - Real-key Live end-to-end: NOT tested here (no real key in this
   phase; the RunCloud emulator cannot complete a real Live session —
   Phase 4 proved the Dart→Google Live WebSocket path is blackholed
-  there). Needs the user's real Infinix.
+  there). Needs the user's real Infinix. The dummy-key auto-test DID
+  run on the emulator and reported the silent close honestly (see §11).
 - Real phone: not tested on Rakibul's Infinix (RunCloud x86_64
   emulator only). In particular: minimise-with-Live-alive, bubble
   glow minimised, long-press-home default-assistant launch, all-files
   grant flow, and the pink home on a real screen.
 - Release signing: still debug-signed (no release keystore secret in
   the repo) — the release APK will NOT update over a release-signed
-  install; uninstall first (same as Phase 1–4).
+  install; uninstall first (same as Phase 1–4). Each CI run also
+  generates a fresh debug keystore, so even Phase 5 release APKs from
+  different runs have different fingerprints.
+- Settings "Assistant Avatar" preview still shows the old Phase 4
+  robot (cyan eyes, yellow antenna). That preview is the separate
+  user-customisable `AssistantAvatar` widget (Classic/Cat/Robot/Blob
+  styles + accent picker), not the home robot — deliberately left
+  alone; the user can pick a pink accent there.
+- "API not configured" banner still shows on home after choosing the
+  Local Server provider in onboarding (pre-existing Phase 4
+  behaviour: the chat provider is only "configured" when an API key
+  is present). Cosmetic; unchanged by Phase 5.
+- Thinking-indicator fix and action cards: proven by CI tests only,
+  not exercised live on the emulator (no chat LLM key on-device).
 - Kept working (no regressions intended): Phase 4 Live config
   (`?key=` auth, setupComplete gating), voice persistence, relay mode,
   background browser, system prompt, grouped Settings, per-chat
