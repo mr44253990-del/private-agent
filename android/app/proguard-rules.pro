@@ -28,6 +28,11 @@
 -keep class io.flutter.plugins.** { *; }
 -keep class com.orailnoor.privateagent.GeneratedPluginRegistrant { *; }
 
+# --- Flutter deferred components reference Play Core, which is not a
+# dependency (the app uses no deferred components). R8 in AGP 9 treats
+# the missing classes as an error without this.
+-dontwarn com.google.android.play.core.**
+
 # --- JNI / FFI: any native method, and the classes that declare them.
 # Covers flutter_secure_storage, record, path_provider, dart:ffi
 # lookups and the Piper/ONNX native bridge (libdart_piper_tts_native.so
