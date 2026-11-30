@@ -7,6 +7,7 @@ import 'screens/home_screen.dart';
 import 'screens/onboarding_screen.dart';
 import 'overlay_main.dart';
 import 'services/app_log.dart';
+import 'services/debug_key_hook.dart';
 import 'services/secure_settings_service.dart';
 
 @pragma("vm:entry-point")
@@ -78,6 +79,9 @@ void main() async {
   themeIdNotifier.value = prefs.getString('themeId') ?? AppThemes.midnight.id;
   await AppLog.load();
   await SecureSettingsService.migrateLegacySecrets();
+  // Phase 4: DEBUG-ONLY — picks up a Google Live key passed via the
+  // launch intent extra (no-op, compiled out, in release builds).
+  await DebugLiveKeyHook.applyIfDebug();
 
   final onboardingCompleted = prefs.getBool('onboarding_completed') ?? false;
 

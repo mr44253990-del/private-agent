@@ -294,6 +294,23 @@ public class OverlayService extends Service implements View.OnTouchListener {
         return null;
     }
 
+    /// Phase 4: physical screen size in dp (szWindow is in px).
+    /// Used by the Dart bubble physics to compute edge snap and
+    /// half-hide targets — the overlay's own MediaQuery only sees
+    /// the small overlay window, not the screen.
+    public static Map<String, Double> getScreenSizeDp() {
+        if (instance != null) {
+            float density = android.content.res.Resources.getSystem()
+                    .getDisplayMetrics().density;
+            if (density <= 0) density = 1;
+            Map<String, Double> size = new HashMap<>();
+            size.put("width", (double) (instance.szWindow.x / density));
+            size.put("height", (double) (instance.szWindow.y / density));
+            return size;
+        }
+        return null;
+    }
+
     public static boolean moveOverlay(int x, int y) {
         if (instance != null && instance.flutterView != null) {
             if (instance.windowManager != null) {

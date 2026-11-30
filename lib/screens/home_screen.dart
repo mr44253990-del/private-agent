@@ -20,6 +20,7 @@ import '../services/voice_engine.dart';
 import '../widgets/assistant_avatar.dart';
 import '../widgets/live_waveform.dart';
 import '../widgets/message_bubble.dart';
+import '../widgets/zero_gravity_float.dart';
 import '../services/telegram_service.dart';
 import '../services/chat_history_service.dart';
 import '../services/notification_service.dart';
@@ -1862,62 +1863,88 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             child: Stack(
               alignment: Alignment.center,
               children: [
-                LiveAssistantAvatar(
-                  size: 104,
-                  style: _avatarStyle,
-                  accent: _avatarAccent,
-                  customImagePath: _avatarCustomImage,
+                // Phase 4: gentle zero-gravity drift — the avatar bobs
+                // softly so the home feels alive (visuals unchanged).
+                ZeroGravityFloat(
+                  amplitude: 3,
+                  duration: const Duration(milliseconds: 3600),
+                  child: LiveAssistantAvatar(
+                    size: 104,
+                    style: _avatarStyle,
+                    accent: _avatarAccent,
+                    customImagePath: _avatarCustomImage,
+                  ),
                 ),
                 Positioned(
                   left: 4,
                   top: 4,
-                  child: _floatingAppIcon(
-                    Icons.public_rounded,
-                    Colors.blueAccent,
-                    'Browser',
-                    () async {
-                      await _browser.load();
-                      if (mounted) {
-                        await Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => const BrowserScreen(),
-                          ),
-                        );
+                  child: ZeroGravityFloat(
+                    amplitude: 4,
+                    duration: const Duration(milliseconds: 3000),
+                    phase: 0.7,
+                    child: _floatingAppIcon(
+                      Icons.public_rounded,
+                      Colors.blueAccent,
+                      'Browser',
+                      () async {
                         await _browser.load();
-                        if (mounted) setState(() {});
-                      }
-                    },
+                        if (mounted) {
+                          await Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const BrowserScreen(),
+                            ),
+                          );
+                          await _browser.load();
+                          if (mounted) setState(() {});
+                        }
+                      },
+                    ),
                   ),
                 ),
                 Positioned(
                   right: 4,
                   top: 8,
-                  child: _floatingAppIcon(
-                    Icons.play_circle_fill_rounded,
-                    Colors.redAccent,
-                    'YouTube',
-                    () => _sendMessage('Open YouTube'),
+                  child: ZeroGravityFloat(
+                    amplitude: 4,
+                    duration: const Duration(milliseconds: 3400),
+                    phase: 1.9,
+                    child: _floatingAppIcon(
+                      Icons.play_circle_fill_rounded,
+                      Colors.redAccent,
+                      'YouTube',
+                      () => _sendMessage('Open YouTube'),
+                    ),
                   ),
                 ),
                 Positioned(
                   left: 16,
                   bottom: 4,
-                  child: _floatingAppIcon(
-                    Icons.search_rounded,
-                    Colors.indigoAccent,
-                    'Search',
-                    () => _sendMessage('Open Google in the browser'),
+                  child: ZeroGravityFloat(
+                    amplitude: 4,
+                    duration: const Duration(milliseconds: 3800),
+                    phase: 3.1,
+                    child: _floatingAppIcon(
+                      Icons.search_rounded,
+                      Colors.indigoAccent,
+                      'Search',
+                      () => _sendMessage('Open Google in the browser'),
+                    ),
                   ),
                 ),
                 Positioned(
                   right: 16,
                   bottom: 8,
-                  child: _floatingAppIcon(
-                    Icons.contacts_rounded,
-                    Colors.teal,
-                    'Contacts',
-                    () => _sendMessage('Show my contacts'),
+                  child: ZeroGravityFloat(
+                    amplitude: 4,
+                    duration: const Duration(milliseconds: 3200),
+                    phase: 4.4,
+                    child: _floatingAppIcon(
+                      Icons.contacts_rounded,
+                      Colors.teal,
+                      'Contacts',
+                      () => _sendMessage('Show my contacts'),
+                    ),
                   ),
                 ),
               ],

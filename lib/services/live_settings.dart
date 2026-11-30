@@ -45,6 +45,15 @@ extension LiveProviderIdLabel on LiveProviderId {
 /// - ElevenLabs Conversational AI signed-URL flow was verified in
 ///   Phase 2 (2026-11-30) and was NOT re-checked in Phase 3 — the
 ///   endpoint is unchanged in code; treat as verified-Phase-2.
+/// Phase 4 (2026-11-30) re-verified against the official docs again:
+/// - OpenAI Realtime `gpt-realtime-2.1` / `gpt-realtime-2.1-mini`
+///   (developers.openai.com/api/docs/guides/realtime-conversations);
+///   GA audio events are response.output_audio.delta (the beta
+///   response.audio.delta names are gone — fixed in live_providers).
+/// - Deepgram Voice Agent `nova-3` (listen) + `aura-2` (speak) +
+///   `gpt-4o-mini` (think), wss://agent.deepgram.com/v1/agent/converse.
+/// - ElevenLabs Conversational AI GET get_signed_url + ping/pong +
+///   conversation_initiation_metadata ready signal.
 /// Defaults are GA (non-preview) models only — never a preview model.
 class LiveCatalog {
   static const Map<LiveProviderId, List<String>> models = {

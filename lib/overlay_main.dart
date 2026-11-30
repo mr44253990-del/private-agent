@@ -13,6 +13,7 @@ import 'services/action_handler.dart';
 import 'services/ai_service.dart';
 import 'services/app_log.dart';
 import 'services/avatar_state_service.dart';
+import 'services/bubble_physics.dart';
 import 'services/live_settings.dart';
 import 'services/live_voice_controller.dart';
 import 'services/task_executor.dart';
@@ -71,6 +72,21 @@ class _OverlayAppState extends State<OverlayApp> {
   TaskExecutor? _executor;
   Future<void> _overlayHistoryWrite = Future<void>.value();
 
+  // Phase 4 — bubble drag physics: the native overlay drag (already
+  // enabled) moves the window and snaps it to the nearest edge; this
+  // side watches the position and, once a drag has settled, glides
+  // the bubble to its half-hidden rest position. See _pollBubblePosition.
+  Timer? _bubbleSettleTimer;
+  bool _bubblePolling = false;
+  bool _bubbleSettling = false;
+  bool _bubbleHalfHidden = false;
+  BubbleEdge? _bubbleHalfHiddenEdge;
+  bool _bubbleMovedSinceShown = false;
+  int _bubbleStableSamples = 0;
+  double? _lastBubbleScreenX;
+  DateTime? _lastBubbleSampleAt;
+  double _lastBubbleVelocity = 0;
+
   @override
   void initState() {
     super.initState();
@@ -85,6 +101,13 @@ class _OverlayAppState extends State<OverlayApp> {
     _overlaySubscription = FlutterOverlayWindow.overlayListener.listen(
       _handleMainAppEvent,
     );
+    // Phase 4: watch the bubble position while it is shown so a drag
+    // can settle into its half-hidden rest position (cheap 4 Hz poll,
+    // bubble mode only — the tick is a no-op in every other mode).
+    _bubbleSettleTimer = Timer.periodic(
+      const Duration(milliseconds: 250),
+      (_) => unawaited(_pollBubblePosition()),
+    );
 
     // Welcome message
     _messages.add(
@@ -98,6 +121,7 @@ class _OverlayAppState extends State<OverlayApp> {
 
   @override
   void dispose() {
+    _bubbleSettleTimer?.cancel();
     _overlaySubscription?.cancel();
     _voiceEngine?.dispose();
     unawaited(_liveController?.stop());
@@ -254,6 +278,13 @@ class _OverlayAppState extends State<OverlayApp> {
   /// small clear message with a shortcut to Settings appears instead
   /// of a fake connection or a huge panel.
   Future<void> _onBubbleTap() async {
+    // Phase 4: a half-hidden bubble's visible sliver is a "come back"
+    // handle — the first tap restores it fully on-screen instead of
+    // starting Live (a tap on a sliver is almost never meant as Live).
+    if (_bubbleHalfHidden) {
+      await _restoreBubbleFromHalfHide();
+      return;
+    }
     // A task is running in the background: show its progress (mini
     // panel) instead of starting Live — that is what the user tapped
     // to see.
@@ -283,6 +314,8 @@ class _OverlayAppState extends State<OverlayApp> {
   }
 
   Future<void> _showMini() async {
+    _bubbleHalfHidden = false;
+    _bubbleHalfHiddenEdge = null;
     _savedBubblePosition = await FlutterOverlayWindow.getOverlayPosition();
     final initialPosition = OverlayPosition(
       10,
@@ -294,6 +327,8 @@ class _OverlayAppState extends State<OverlayApp> {
   }
 
   Future<void> _showLiveScreen() async {
+    _bubbleHalfHidden = false;
+    _bubbleHalfHiddenEdge = null;
     _savedBubblePosition = await FlutterOverlayWindow.getOverlayPosition();
     final initialPosition = OverlayPosition(
       10,
@@ -502,7 +537,7 @@ class _OverlayAppState extends State<OverlayApp> {
 
   OverlayPosition? _savedBubblePosition;
 
-  /// Bubble (64x64 slim glass avatar) -> mini panel (300x148) ->
+  /// Bubble (56x56 slim glass avatar) -> mini panel (300x148) ->
   /// full panel (300x360) -> bubble. (Phase 1 item (f).)
   /// Phase 3: tapping the bubble itself no longer opens the mini
   /// panel — it auto-connects Live (see [_onBubbleTap]). This cycle is
@@ -530,11 +565,176 @@ class _OverlayAppState extends State<OverlayApp> {
   }
 
   Future<void> _minimiseToBubble() async {
-    await FlutterOverlayWindow.resizeOverlay(64, 64, true);
+    // Phase 4: bubble is 56x56 (was 64x64 in Phase 3).
+    await FlutterOverlayWindow.resizeOverlay(56, 56, true);
     if (_savedBubblePosition != null) {
       await FlutterOverlayWindow.moveOverlay(_savedBubblePosition!);
     }
+    // Fully visible again — a drag must happen before it half-hides.
+    _bubbleHalfHidden = false;
+    _bubbleHalfHiddenEdge = null;
+    _bubbleMovedSinceShown = false;
+    _bubbleStableSamples = 0;
+    _lastBubbleScreenX = null;
     setState(() => _mode = _OverlayMode.bubble);
+  }
+
+  // ------------------------------------------------------------------
+  // Phase 4 — bubble drag physics: settle + half-hide + tap-to-restore.
+  //
+  // The native overlay drag (enableDrag, positionGravity auto) already
+  // moves the window with the finger and snaps it to the nearest edge
+  // on release; Dart gets no drag-end callback, so this side samples
+  // the window position at 4 Hz while the bubble is shown. When the
+  // position has been stable for two samples AND the bubble actually
+  // moved since it was shown (a fresh bubble must stay fully visible
+  // until the user drags it), the last measured release velocity is
+  // used for a short momentum glide, then the bubble animates to its
+  // half-hidden rest position (only a 16 dp sliver visible). While a
+  // live session is running or connecting the bubble stays put — the
+  // status dot must stay visible. Tapping the sliver restores it
+  // (see _onBubbleTap); the physics itself is pure Dart in
+  // lib/services/bubble_physics.dart and unit-tested.
+  // ------------------------------------------------------------------
+
+  Future<void> _pollBubblePosition() async {
+    if (_bubblePolling || _bubbleSettling) return;
+    if (!mounted || _mode != _OverlayMode.bubble) return;
+    if (_bubbleHalfHidden || _liveActive || _liveConnecting) return;
+    _bubblePolling = true;
+    try {
+      final pos = await FlutterOverlayWindow.getOverlayPosition();
+      final screen = await FlutterOverlayWindow.getScreenSize();
+      if (screen == null || !mounted || _mode != _OverlayMode.bubble) {
+        return;
+      }
+      final screenX = BubblePhysics.screenXFromLayoutX(pos.x, screen.width);
+      final now = DateTime.now();
+      if (_lastBubbleScreenX != null && _lastBubbleSampleAt != null) {
+        final dt = now.difference(_lastBubbleSampleAt!).inMilliseconds / 1000;
+        final dx = screenX - _lastBubbleScreenX!;
+        if (dt > 0) _lastBubbleVelocity = dx / dt;
+        if (dx.abs() > 4) {
+          _bubbleMovedSinceShown = true;
+          _bubbleStableSamples = 0;
+        } else if (_bubbleMovedSinceShown) {
+          _bubbleStableSamples++;
+          if (_bubbleStableSamples >= 2) {
+            _bubbleStableSamples = 0;
+            _bubbleMovedSinceShown = false;
+            await _settleBubble(screenX, pos.y, screen.width);
+          }
+        }
+      }
+      _lastBubbleScreenX = screenX;
+      _lastBubbleSampleAt = now;
+    } catch (_) {
+      // Overlay isolate, best-effort: a failed sample just skips a tick.
+    } finally {
+      _bubblePolling = false;
+    }
+  }
+
+  /// Glide with the release momentum, then animate to half-hidden.
+  Future<void> _settleBubble(
+    double screenX,
+    double y,
+    double screenWidth,
+  ) async {
+    if (!mounted || _mode != _OverlayMode.bubble || _bubbleHalfHidden) return;
+    _bubbleSettling = true;
+    try {
+      final pos = await FlutterOverlayWindow.getOverlayPosition();
+      final targetLayoutX = BubblePhysics.settleLayoutX(
+        screenX: screenX,
+        velocityDpPerSec: _lastBubbleVelocity.abs() >=
+                BubblePhysics.flingMinVelocity
+            ? _lastBubbleVelocity
+            : 0,
+        screenWidth: screenWidth,
+      );
+      if ((pos.x - targetLayoutX).abs() < 2) {
+        _bubbleHalfHidden = true;
+        _bubbleHalfHiddenEdge =
+            BubblePhysics.nearestEdge(
+              screenX + BubblePhysics.bubbleSize / 2,
+              screenWidth,
+            );
+        if (mounted) setState(() {});
+        return;
+      }
+      await _animateBubbleLayoutX(pos.x, targetLayoutX, y);
+      if (!mounted || _mode != _OverlayMode.bubble) return;
+      _bubbleHalfHidden = true;
+      _bubbleHalfHiddenEdge = BubblePhysics.nearestEdge(
+        BubblePhysics.screenXFromLayoutX(targetLayoutX, screenWidth) +
+            BubblePhysics.bubbleSize / 2,
+        screenWidth,
+      );
+      setState(() {});
+    } catch (_) {
+      // Best-effort: the bubble simply stays where the native snap
+      // left it (fully visible at the edge).
+    } finally {
+      _bubbleSettling = false;
+    }
+  }
+
+  /// Bring a half-hidden bubble fully back on-screen (same edge).
+  Future<void> _restoreBubbleFromHalfHide() async {
+    if (!_bubbleHalfHidden) return;
+    _bubbleSettling = true;
+    try {
+      final pos = await FlutterOverlayWindow.getOverlayPosition();
+      final screen = await FlutterOverlayWindow.getScreenSize();
+      if (screen == null) return;
+      final screenX = BubblePhysics.screenXFromLayoutX(pos.x, screen.width);
+      final edge = BubblePhysics.nearestEdge(
+        screenX + BubblePhysics.bubbleSize / 2,
+        screen.width,
+      );
+      final targetLayoutX = BubblePhysics.layoutXFromScreenX(
+        BubblePhysics.edgeScreenX(edge, screen.width),
+        screen.width,
+      );
+      await _animateBubbleLayoutX(pos.x, targetLayoutX, pos.y);
+      if (mounted) {
+        setState(() {
+          _bubbleHalfHidden = false;
+          _bubbleHalfHiddenEdge = null;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _bubbleHalfHidden = false;
+          _bubbleHalfHiddenEdge = null;
+        });
+      }
+    } finally {
+      _bubbleSettling = false;
+    }
+  }
+
+  /// Smooth ~300 ms stepped move of the overlay window (ease-out).
+  Future<void> _animateBubbleLayoutX(
+    double fromX,
+    double toX,
+    double y,
+  ) async {
+    const steps = 12;
+    for (var i = 1; i <= steps; i++) {
+      if (!mounted || _mode != _OverlayMode.bubble) return;
+      final t = i / steps;
+      final eased = 1 - (1 - t) * (1 - t);
+      final x = fromX + (toX - fromX) * eased;
+      try {
+        await FlutterOverlayWindow.moveOverlay(OverlayPosition(x, y));
+      } catch (_) {
+        return;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+    }
   }
 
   Future<void> _openMainApp() async {
@@ -834,8 +1034,11 @@ class _OverlayAppState extends State<OverlayApp> {
     if (_mode == _OverlayMode.bubble) {
       // Phase 3 — slim glassy bubble: dark translucent purple, thin
       // glowing border, the slim robot inside (not a plain fat circle).
-      // A green dot means a live session is running behind it; red
-      // means it is connecting.
+      // Phase 4: 56x56 (was 64x64) — same style, just a bit smaller
+      // and prettier. A green dot means a live session is running
+      // behind it; red means it is connecting. When half-hidden after
+      // a drag, a small chevron on the visible sliver invites a tap
+      // to bring the bubble back.
       return GestureDetector(
         onTap: _onBubbleTap,
         child: SizedBox.expand(
@@ -864,14 +1067,26 @@ class _OverlayAppState extends State<OverlayApp> {
                 ),
               ),
               Padding(
-                padding: const EdgeInsets.all(5),
+                padding: const EdgeInsets.all(4),
                 child: LiveAssistantAvatar(
-                  size: 52,
+                  size: 48,
                   style: _avatarStyle,
                   accent: _avatarAccent,
                   customImagePath: _avatarCustomImage,
                 ),
               ),
+              if (_bubbleHalfHidden)
+                Positioned(
+                  right: _bubbleHalfHiddenEdge == BubbleEdge.left ? 2 : null,
+                  left: _bubbleHalfHiddenEdge == BubbleEdge.right ? 2 : null,
+                  child: Icon(
+                    _bubbleHalfHiddenEdge == BubbleEdge.left
+                        ? Icons.chevron_right_rounded
+                        : Icons.chevron_left_rounded,
+                    color: Colors.white70,
+                    size: 14,
+                  ),
+                ),
               if (_liveActive || _liveConnecting)
                 Positioned(
                   right: 3,

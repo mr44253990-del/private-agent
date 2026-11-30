@@ -1,6 +1,7 @@
 package com.orailnoor.privateagent
 
 import android.content.Intent
+import android.os.Bundle
 import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -17,6 +18,23 @@ class MainActivity : FlutterActivity() {
     private val CHANNEL = "com.privateagent/accessibility"
     private var overlayView: View? = null
 
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // Phase 4 DEBUG-ONLY test hook: an API key passed as a launch
+        // intent extra is kept in memory so Dart can pick it up. See
+        // getDebugLiveApiKey below — release builds always answer null.
+        intent?.getStringExtra("google_live_api_key")?.let {
+            debugLiveApiKey = it
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        intent.getStringExtra("google_live_api_key")?.let {
+            debugLiveApiKey = it
+        }
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
@@ -25,6 +43,12 @@ class MainActivity : FlutterActivity() {
     }
 
     companion object {
+        /// Phase 4 DEBUG-ONLY: Google Live API key injected via the
+        /// `google_live_api_key` launch intent extra. Only ever read
+        /// when BuildConfig.DEBUG is true; always null in release.
+        @Volatile
+        var debugLiveApiKey: String? = null
+
         fun registerTelegramChannel(flutterEngine: FlutterEngine, context: android.content.Context) {
             MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.privateagent/telegram")
                 .setMethodCallHandler { call, result ->
@@ -48,6 +72,21 @@ class MainActivity : FlutterActivity() {
                     android.util.Log.d("RakibAssistantKotlin", "Received method call: ${call.method}")
                     when (call.method) {
                         "ping" -> result.success(true)
+
+                        // Phase 4 DEBUG-ONLY test hook (docs/PHASE4_NOTES.md):
+                        // returns the Google Live API key passed via the
+                        // `google_live_api_key` launch intent extra, and
+                        // ONLY in debug builds. In release builds this
+                        // always returns null, so a release APK can never
+                        // accept an injected key — there is no key UI and
+                        // no other key path outside Settings.
+                        "getDebugLiveApiKey" -> {
+                            if (BuildConfig.DEBUG) {
+                                result.success(debugLiveApiKey)
+                            } else {
+                                result.success(null)
+                            }
+                        }
 
                         // Phase 2: minimise-to-bubble. The Dart side shows
                         // the overlay and then backgrounds this activity so

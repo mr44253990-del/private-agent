@@ -12,6 +12,7 @@ on:
       - "feature/rakib-assistant-v1-crashfix"
       - "feature/rakib-assistant-v2"
       - "feature/rakib-assistant-v3"
+      - "feature/rakib-assistant-v4"
 
 permissions:
   contents: read

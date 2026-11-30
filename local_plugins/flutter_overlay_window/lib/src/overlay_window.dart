@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:developer';
+import 'dart:ui';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_overlay_window/src/models/overlay_position.dart';
@@ -154,6 +155,25 @@ class FlutterOverlayWindow {
       'getOverlayPosition',
     );
     return OverlayPosition.fromMap(_res);
+  }
+
+  /// Phase 4: physical screen size in dp. The overlay's own
+  /// MediaQuery only sees the small overlay window, so the Dart
+  /// bubble physics asks the native side for the real screen size
+  /// to compute edge snap / half-hide targets.
+  static Future<Size?> getScreenSize() async {
+    try {
+      final Map<Object?, Object?>? res = await _channel.invokeMethod(
+        'getScreenSize',
+      );
+      if (res == null) return null;
+      final w = (res['width'] as num?)?.toDouble();
+      final h = (res['height'] as num?)?.toDouble();
+      if (w == null || h == null || w <= 0 || h <= 0) return null;
+      return Size(w, h);
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Check if the current overlay is active

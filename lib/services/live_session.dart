@@ -11,6 +11,10 @@ import 'package:audioplayers/audioplayers.dart';
 /// Deepgram agent audio is 16 kHz — providers normalise in [onAudio]).
 abstract class LiveSession {
   String get providerLabel;
+
+  /// True only once the provider has confirmed the session is ready
+  /// (Phase 4: socket-open alone is NOT connected — audio sent before
+  /// the ready signal is queued by the session until it arrives).
   bool get isConnected;
 
   /// Partial + final transcripts from the user (input) and the model.
