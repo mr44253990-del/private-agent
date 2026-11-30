@@ -9,6 +9,7 @@ on:
   push:
     branches:
       - "feature/rakib-assistant-v1"
+      - "feature/rakib-assistant-v1-crashfix"
 
 permissions:
   contents: read
@@ -47,13 +48,23 @@ jobs:
       - name: Run tests
         run: flutter test
 
-      # arm64 only: dart_piper_tts (offline Piper TTS) links ONNX Runtime,
-      # which ships no prebuilt binaries for armeabi-v7a (ort-sys fails
-      # the armv7 native build). The user's phone is arm64; 32-bit-only
-      # devices are not supported by this debug build.
+      # CRASHFIX (2026-11-30): arm64+x86_64, NOT arm64-only. An arm64-only
+      # debug APK installed fine on the RunCloud Pixel Android 16 x86_64
+      # emulator but crashed on every launch with
+      # `UnsatisfiedLinkError: libflutter.so is for EM_AARCH64 instead of
+      # EM_X86_64` — the APK contained no x86_64 libflutter.so at all.
+      # The user's phone is arm64; the cloud emulator is x86_64; both
+      # must be able to run this build. armeabi-v7a is still excluded:
+      # dart_piper_tts (offline Piper TTS) links ONNX Runtime, which
+      # ships no prebuilt binaries for armeabi-v7a (ort-sys fails the
+      # armv7 native build), and 32-bit-only devices are not supported.
+      # Piper's native library is arm64-only, so on x86_64 Piper TTS
+      # reports unavailable and VoiceEngine falls back to System TTS
+      # (see PiperTtsEngine.piperNativeSupported) — it never loads the
+      # native library there.
       - name: Build debug APK
         run: |
-          flutter build apk --debug --target-platform android-arm64
+          flutter build apk --debug --target-platform android-arm64,android-x64
           mkdir -p dist
           cp build/app/outputs/flutter-apk/app-debug.apk dist/rakib-assistant-debug.apk
           cd dist

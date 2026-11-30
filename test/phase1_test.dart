@@ -115,6 +115,23 @@ void main() {
     });
   });
 
+  group('Piper ABI gate (crashfix 2026-11-30)', () {
+    test('Piper native lib is arm64-only, so it is unsupported here', () {
+      // The test host is Linux x86_64, not androidArm64 — the gate must
+      // report unsupported and isAvailable must be false without
+      // touching FFI or the filesystem.
+      expect(PiperTtsEngine.piperNativeSupported, isFalse);
+      expect(
+        PiperTtsEngine().unavailableReason,
+        contains('arm64-only'),
+      );
+    });
+
+    test('Piper reports unavailable on a non-arm64 ABI', () async {
+      expect(await PiperTtsEngine().isAvailable, isFalse);
+    });
+  });
+
   group('Logging', () {
     test('truncateForLog caps at 120 chars', () {
       final long = 'x' * 500;

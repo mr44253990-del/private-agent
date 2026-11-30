@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:audioplayers/audioplayers.dart';
@@ -492,21 +493,37 @@ class SystemTtsEngine implements TtsEngine {
 }
 
 /// Piper offline TTS. Model + .onnx.json are downloaded on demand.
+///
+/// CRASHFIX (2026-11-30, RunCloud): the Piper native library
+/// (libdart_piper_tts_native.so, ONNX Runtime) ships arm64-only. An
+/// arm64-only APK installed on an x86_64 emulator crashed at launch with
+/// `UnsatisfiedLinkError: libflutter.so is for EM_AARCH64 instead of
+/// EM_X86_64` — because the APK had no x86_64 libflutter.so at all. The
+/// build now targets arm64+x86_64, and Piper is explicitly gated to
+/// arm64 here: on any other ABI it reports unavailable (before touching
+/// the filesystem or FFI) so VoiceEngine falls back to System TTS
+/// instead of ever trying to load the native library.
 class PiperTtsEngine implements TtsEngine {
   PiperTTS? _tts;
+
+  /// True only where the Piper native library exists (arm64 Android).
+  static bool get piperNativeSupported =>
+      Abi.current() == Abi.androidArm64;
 
   @override
   String get id => TtsEngineId.piper.name;
 
   @override
   Future<bool> get isAvailable async {
+    if (!piperNativeSupported) return false;
     final path = await VoiceModelManager.downloadedModelPath('piper', 'en');
     return path != null;
   }
 
   @override
-  String get unavailableReason =>
-      'No Piper voice downloaded yet. Download one in Settings > Voice > Offline models.';
+  String get unavailableReason => !piperNativeSupported
+      ? 'Piper offline voice is arm64-only; this device is ${Abi.current()}, so System TTS is used instead.'
+      : 'No Piper voice downloaded yet. Download one in Settings > Voice > Offline models.';
 
   @override
   Future<void> speak(String text, VoiceSettings settings) async {
@@ -517,6 +534,7 @@ class PiperTtsEngine implements TtsEngine {
   }
 
   Future<PiperTTS?> _create(VoiceSettings settings) async {
+    if (!piperNativeSupported) return null;
     final lang = settings.language;
     final modelPath = await VoiceModelManager.downloadedModelPath('piper', lang);
     if (modelPath == null) return null;
