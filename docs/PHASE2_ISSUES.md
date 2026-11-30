@@ -135,7 +135,7 @@ Status: **found / fixed / not fixed (with reason)**.
   `http://10.0.2.2:1234/v1` before reaching Home. Fix: 15s
   `.timeout()` on the request. (Local/Ollama still proceed with an
   empty model list, as before.)
-- **Floating bubble did not appear — FOUND + FIXED (P0, item 8):**
+- **Floating bubble did not appear — FOUND + FIXED + VERIFIED (P0, item 8):**
   tapping minimise backgrounded the app but no bubble showed and no
   overlay node appeared in the accessibility tree (RunCloud session 3,
   screenshots 31–32). Root cause: the vendored `flutter_overlay_window`
@@ -145,8 +145,11 @@ Status: **found / fixed / not fixed (with reason)**.
   Fix: declared the service in the app manifest with
   `foregroundServiceType="specialUse"` (required on API 34+ or
   `startForeground()` throws) + `FOREGROUND_SERVICE_SPECIAL_USE`
-  permission. Re-verification on emulator pending (next session); the
-  backgrounding half of minimise was already working.
+  permission. **Verified in RunCloud session 4 (screenshots 40–41):
+  the purple avatar bubble appears at the right edge of the launcher,
+  and tapping it expands the mini panel (avatar + "Rakib Assistant" +
+  mic/minimise buttons).** Bubble → mini → full flow now works on the
+  emulator; bubble drag + full-panel reopen still need a real phone.
 - **RunCloud verified:** app installs, launches, zero FATAL lines;
   onboarding Welcome → Permissions (Mic/Overlay/Notifications ✓,
   Accessibility granted via Settings → Allow) → AI Setup (Local Server,
