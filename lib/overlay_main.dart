@@ -300,7 +300,7 @@ class _OverlayAppState extends State<OverlayApp> {
       _savedBubblePosition?.y ?? 300,
     );
     await FlutterOverlayWindow.moveOverlay(initialPosition);
-    await FlutterOverlayWindow.resizeOverlay(300, 196, false);
+    await FlutterOverlayWindow.resizeOverlay(320, 196, false);
     if (mounted) setState(() => _mode = _OverlayMode.live);
   }
 
@@ -578,7 +578,7 @@ class _OverlayAppState extends State<OverlayApp> {
     );
   }
 
-  /// Phase 3 — COMPACT live-conversation screen (300x196): small cute
+  /// Phase 3 — COMPACT live-conversation screen (320x196): small cute
   /// avatar, LIVE pill + provider/model, waveform, last transcript
   /// lines, mic note + End button. If Live is not configured, a small
   /// clear message with a shortcut to Settings — never a fake
@@ -588,7 +588,7 @@ class _OverlayAppState extends State<OverlayApp> {
     final model = _liveController?.activeModel ?? _liveSettings.model;
     final notConfigured = _liveError == 'Live is not set up yet.';
     return Container(
-      width: 300,
+      width: 320,
       height: 196,
       decoration: BoxDecoration(
         gradient: const LinearGradient(
@@ -656,8 +656,10 @@ class _OverlayAppState extends State<OverlayApp> {
                         ),
                         const SizedBox(width: 6),
                         Flexible(
+                          // Phase 3 fix: model id only — provider +
+                          // model together truncated to "gem…" (RunCloud).
                           child: Text(
-                            '${_liveSettings.provider.shortLabel} · $model',
+                            model,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(

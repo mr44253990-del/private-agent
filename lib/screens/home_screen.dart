@@ -1139,8 +1139,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           ),
                           const SizedBox(width: 8),
                           Flexible(
+                            // Phase 3 fix: model id only here — the
+                            // provider + model together truncated to
+                            // "gem…" on narrow screens (RunCloud).
                             child: Text(
-                              '${_liveSettings.provider.shortLabel} · $model',
+                              model,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -1855,19 +1858,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ),
             ),
           SizedBox(
-            height: 160,
+            height: 190,
             child: Stack(
               alignment: Alignment.center,
               children: [
                 LiveAssistantAvatar(
-                  size: 112,
+                  size: 104,
                   style: _avatarStyle,
                   accent: _avatarAccent,
                   customImagePath: _avatarCustomImage,
                 ),
                 Positioned(
-                  left: 8,
-                  top: 12,
+                  left: 4,
+                  top: 4,
                   child: _floatingAppIcon(
                     Icons.public_rounded,
                     Colors.blueAccent,
@@ -1888,8 +1891,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   ),
                 ),
                 Positioned(
-                  right: 8,
-                  top: 20,
+                  right: 4,
+                  top: 8,
                   child: _floatingAppIcon(
                     Icons.play_circle_fill_rounded,
                     Colors.redAccent,
@@ -1898,8 +1901,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   ),
                 ),
                 Positioned(
-                  left: 24,
-                  bottom: 8,
+                  left: 16,
+                  bottom: 4,
                   child: _floatingAppIcon(
                     Icons.search_rounded,
                     Colors.indigoAccent,
@@ -1908,8 +1911,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   ),
                 ),
                 Positioned(
-                  right: 24,
-                  bottom: 14,
+                  right: 16,
+                  bottom: 8,
                   child: _floatingAppIcon(
                     Icons.contacts_rounded,
                     Colors.teal,
