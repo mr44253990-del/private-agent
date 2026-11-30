@@ -65,7 +65,8 @@ void main() {
         ),
       );
       expect(find.textContaining('open_app'), findsNothing);
-      expect(find.textContaining('Done'), findsOneWidget);
+      expect(find.textContaining('{'), findsNothing);
+      expect(find.text('Done — Opening'), findsOneWidget);
     });
 
     testWidgets('ActionStatusCard shows progress then done states',
