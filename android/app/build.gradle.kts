@@ -36,9 +36,25 @@ configure<ApplicationExtension> {
 
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
+            // No release keystore is configured for this repo (no
+            // RELEASE_KEYSTORE_* secret exists as of 2026-11-30), so
+            // release builds are still signed with the debug key.
+            // This is a RELEASE-MODE build (AOT, no debug libs, R8),
+            // but it is NOT release-signed and will NOT update over
+            // an install signed with a real release key. When a
+            // release keystore is added, point signingConfig at it.
             signingConfig = signingConfigs.getByName("debug")
+
+            // Shrink the APK: R8 removes unused code, shrinkResources
+            // removes unused resources. Keep rules live in
+            // proguard-rules.pro (app code, Accessibility service,
+            // overlay plugin, Piper/ONNX FFI, flutter_secure_storage).
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
         }
     }
 }
