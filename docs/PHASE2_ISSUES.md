@@ -135,6 +135,18 @@ Status: **found / fixed / not fixed (with reason)**.
   `http://10.0.2.2:1234/v1` before reaching Home. Fix: 15s
   `.timeout()` on the request. (Local/Ollama still proceed with an
   empty model list, as before.)
+- **Floating bubble did not appear — FOUND + FIXED (P0, item 8):**
+  tapping minimise backgrounded the app but no bubble showed and no
+  overlay node appeared in the accessibility tree (RunCloud session 3,
+  screenshots 31–32). Root cause: the vendored `flutter_overlay_window`
+  plugin's manifest declares no service, and `OverlayService` is
+  declared in NO manifest — `startService()` silently returns null,
+  the Dart `showOverlay` call "succeeds", and nothing ever starts.
+  Fix: declared the service in the app manifest with
+  `foregroundServiceType="specialUse"` (required on API 34+ or
+  `startForeground()` throws) + `FOREGROUND_SERVICE_SPECIAL_USE`
+  permission. Re-verification on emulator pending (next session); the
+  backgrounding half of minimise was already working.
 - **RunCloud verified:** app installs, launches, zero FATAL lines;
   onboarding Welcome → Permissions (Mic/Overlay/Notifications ✓,
   Accessibility granted via Settings → Allow) → AI Setup (Local Server,

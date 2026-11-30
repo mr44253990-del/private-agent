@@ -16,6 +16,7 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
     <!-- For speech recognition -->
     <queries>
@@ -83,6 +84,18 @@
             android:enabled="true"
             android:exported="true"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+
+        <!-- Floating-bubble overlay service (vendored flutter_overlay_window).
+             The plugin's own manifest declares no service, so without this
+             entry startService() silently returns null: the Dart call
+             "succeeds", the app backgrounds, and no bubble ever appears
+             (RunCloud, 2026-11-30). foregroundServiceType=specialUse is
+             required on API 34+ or startForeground() throws
+             MissingForegroundServiceTypeException. -->
+        <service
+            android:name="flutter.overlay.window.flutter_overlay_window.OverlayService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse" />
 
         <!-- Telegram bot polling foreground service (keeps the bot alive
              when the app is killed; remoteMessaging type, API 34+) -->
