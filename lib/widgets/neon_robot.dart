@@ -151,12 +151,15 @@ double blinkAmountFor(double cycleValue) {
 /// Full-body robot painter. Draws in a 200x240 box, scaled to the widget
 /// size by [paint].
 class NeonRobotPainter extends CustomPainter {
-  final Animation<double> blink;
+  final Animation<double> blinkCycle;
   final Animation<double>? mouthOpen;
 
-  NeonRobotPainter({required this.blink, this.mouthOpen})
+  NeonRobotPainter({required this.blinkCycle, this.mouthOpen})
     : super(
-        repaint: Listenable.merge([blink, if (mouthOpen != null) mouthOpen]),
+        repaint: Listenable.merge([
+          blinkCycle,
+          if (mouthOpen != null) mouthOpen,
+        ]),
       );
 
   @override
