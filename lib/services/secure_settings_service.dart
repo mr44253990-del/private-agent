@@ -38,12 +38,28 @@ class SecureSettingsService {
     elevenLabsAgentIdKey,
   ];
 
-  static Future<String?> read(String key) => _storage.read(key: key);
+  /// Reads never throw: if secure storage is unavailable (or a test
+  /// has no platform channel), a missing key is reported as null —
+  /// callers treat that as "not configured", never as a crash.
+  static Future<String?> read(String key) async {
+    try {
+      return await _storage.read(key: key);
+    } catch (_) {
+      return null;
+    }
+  }
 
-  static Future<void> write(String key, String value) =>
-      _storage.write(key: key, value: value);
+  static Future<void> write(String key, String value) async {
+    try {
+      await _storage.write(key: key, value: value);
+    } catch (_) {}
+  }
 
-  static Future<void> delete(String key) => _storage.delete(key: key);
+  static Future<void> delete(String key) async {
+    try {
+      await _storage.delete(key: key);
+    } catch (_) {}
+  }
 
   /// Migrate legacy plaintext secrets out of SharedPreferences once.
   /// Returns the number of keys migrated.

@@ -239,7 +239,7 @@ void main() {
       expect(wav.length, 44 + 320);
       expect(String.fromCharCodes(wav.sublist(0, 4)), 'RIFF');
       expect(String.fromCharCodes(wav.sublist(8, 12)), 'WAVE');
-      final rate = ByteData.sublistView(wav, 24, 4).getUint32(0, Endian.little);
+      final rate = ByteData.sublistView(wav, 24, 28).getUint32(0, Endian.little);
       expect(rate, 24000);
     });
 
