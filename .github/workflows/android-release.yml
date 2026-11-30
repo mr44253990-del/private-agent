@@ -56,12 +56,13 @@ jobs:
       # Release, arm64 only, obfuscated; debug symbols are split out of
       # the APK into build/app/outputs/symbols so they stay available
       # for stack-trace symbolication without bloating the install.
-      # --analyze-size prints the APK size breakdown in the log.
+      # (Note: --analyze-size cannot be combined with
+      # --split-debug-info, so the size breakdown is done from the
+      # downloaded APK instead of in this step.)
       - name: Build release APK
         run: |
           flutter build apk --release --target-platform android-arm64 \
-            --obfuscate --split-debug-info=build/app/outputs/symbols \
-            --analyze-size
+            --obfuscate --split-debug-info=build/app/outputs/symbols
           mkdir -p dist
           cp build/app/outputs/flutter-apk/app-release.apk dist/rakib-assistant-release.apk
           cd dist
