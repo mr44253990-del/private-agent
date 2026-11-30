@@ -995,6 +995,10 @@ class _SettingsScreenState extends State<SettingsScreen>
               ),
               DropdownButtonFormField<SttEngineId>(
                 value: _voiceSettings.sttEngine,
+                // Phase 3 fix: the "System (Google — not private)" label
+                // overflowed by 0.573px on a 411dp phone (RunCloud) —
+                // expand + ellipsize instead of overflowing.
+                isExpanded: true,
                 decoration: _buildInputDecoration(
                   labelText: 'Speech recognition (STT)',
                   hintText: 'Choose how speech is recognised',
@@ -1002,7 +1006,14 @@ class _SettingsScreenState extends State<SettingsScreen>
                 ),
                 items: SttEngineId.values
                     .map(
-                      (e) => DropdownMenuItem(value: e, child: Text(e.label)),
+                      (e) => DropdownMenuItem(
+                        value: e,
+                        child: Text(
+                          e.label,
+                          overflow: TextOverflow.ellipsis,
+                          maxLines: 1,
+                        ),
+                      ),
                     )
                     .toList(),
                 onChanged: (val) {
@@ -1285,6 +1296,23 @@ class _SettingsScreenState extends State<SettingsScreen>
                   hintText: 'Choose a model',
                   prefixIcon: const Icon(Icons.smart_toy_rounded, size: 18),
                 ),
+                // Phase 3 fix: the menu items show "id — note" (e.g.
+                // "gemini-3.8-live — GA — default"), which overflowed the
+                // closed field by 221px on a 411dp phone (RunCloud).
+                // The closed field shows the bare model id (ellipsised);
+                // the full note stays visible in the open menu.
+                isExpanded: true,
+                selectedItemBuilder: (context) =>
+                    LiveCatalog.models[_liveSettings.provider]!
+                        .map(
+                          (m) => Text(
+                            m,
+                            overflow: TextOverflow.ellipsis,
+                            maxLines: 1,
+                            style: const TextStyle(fontSize: 13),
+                          ),
+                        )
+                        .toList(),
                 items: LiveCatalog.models[_liveSettings.provider]!
                     .map(
                       (m) {
@@ -1296,6 +1324,8 @@ class _SettingsScreenState extends State<SettingsScreen>
                           value: m,
                           child: Text(
                             note.isEmpty ? m : '$m — $note',
+                            overflow: TextOverflow.ellipsis,
+                            maxLines: 1,
                             style: const TextStyle(fontSize: 13),
                           ),
                         );
