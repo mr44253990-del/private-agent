@@ -30,6 +30,11 @@ jobs:
       - name: Resolve dependencies
         run: flutter pub get
 
+      # dart_piper_tts builds its Rust code (alsa-sys) during `flutter test`;
+      # that needs the ALSA dev headers.
+      - name: Install ALSA headers for tests
+        run: sudo apt-get update -qq && sudo apt-get install -y libasound2-dev
+
       - name: Run tests
         run: flutter test
 
@@ -75,6 +80,11 @@ jobs:
 
       - name: Resolve dependencies
         run: flutter pub get
+
+      # dart_piper_tts builds its Rust code (alsa-sys) during `flutter test`;
+      # that needs the ALSA dev headers.
+      - name: Install ALSA headers for tests
+        run: sudo apt-get update -qq && sudo apt-get install -y libasound2-dev
 
       - name: Run tests
         run: flutter test
