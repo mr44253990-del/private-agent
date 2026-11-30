@@ -58,6 +58,13 @@ dependencies:
 dependency_overrides:
   flutter_overlay_window:
     path: ./local_plugins/flutter_overlay_window
+  # Vendored dart_piper_tts 0.2.6 (see local_plugins/dart_piper_tts):
+  # upstream hook/build.dart only skips Intel macOS, but ort ships no
+  # prebuilt ONNX binaries for Android x86_64/armv7, so the Rust build
+  # fails there. The vendored hook also skips Android non-arm64 targets;
+  # Piper is arm64-only and the app falls back to System TTS elsewhere.
+  dart_piper_tts:
+    path: ./local_plugins/dart_piper_tts
 
 dev_dependencies:
   flutter_test:

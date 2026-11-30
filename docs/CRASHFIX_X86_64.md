@@ -64,6 +64,31 @@ which is exactly what RunCloud's emulator is.
 3. Tests: `test/phase1_test.dart` group "Piper ABI gate" asserts the
    gate is false on the (x86_64) test host and `isAvailable` is false.
 
+### Second blocker found by CI: ort has no x86_64 Android binaries
+
+The first fix above made CI fail in the `dart_piper_tts` Rust hook:
+
+```
+error: ort-sys@2.0.0-rc.12: ort does not provide prebuilt binaries for
+the target `x86_64-linux-android` with feature set (no features).
+```
+
+`dart_piper_tts` builds its Rust native library for every target ABI,
+and ONNX Runtime only ships prebuilt binaries for `aarch64-linux-android`
+(armv7 fails the same way). A single build targeting arm64+x86_64 can
+therefore never complete while the stock package is used.
+
+Fix: `dart_piper_tts` 0.2.6 is vendored under
+`local_plugins/dart_piper_tts/` (same pattern as the already-vendored
+`flutter_overlay_window`) with a `dependency_overrides` path entry in
+`pubspec.yaml`. Its `hook/build.dart` already skipped Intel macOS for
+the same reason; the vendored hook additionally returns early (no code
+asset) for Android targets that are not arm64. The app's Dart-side ABI
+gate means the absent library is never loaded on those ABIs. The
+vendored copy is unmodified except for `hook/build.dart`; the 16 MB
+under `rust/src/assets/` is the phonemizer ONNX model the Rust build
+embeds, and is required for the arm64 build.
+
 ## Re-test
 
 Re-test on RunCloud with the fixed debug APK from CI (same
