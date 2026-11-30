@@ -29,6 +29,21 @@ void main() {
     });
   });
 
+  group('blinkAmountFor (timer-free blink cycle)', () {
+    test('eyes open for the first 94% of the cycle', () {
+      expect(blinkAmountFor(0.0), 0);
+      expect(blinkAmountFor(0.5), 0);
+      expect(blinkAmountFor(0.93), 0);
+    });
+
+    test('shuts then reopens over the last 6%', () {
+      expect(blinkAmountFor(0.94), 0);
+      expect(blinkAmountFor(0.97), closeTo(1.0, 0.01));
+      expect(blinkAmountFor(0.985), closeTo(0.5, 0.01));
+      expect(blinkAmountFor(1.0), closeTo(0.0, 0.01));
+    });
+  });
+
   group('neon robot widgets paint without error', () {
     testWidgets('NeonRobotFace (bubble + profile card)', (tester) async {
       await tester.pumpWidget(

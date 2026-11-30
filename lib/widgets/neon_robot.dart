@@ -32,7 +32,7 @@ class NeonRobot extends StatefulWidget {
 
 class _NeonRobotState extends State<NeonRobot> with TickerProviderStateMixin {
   late final AnimationController _bob;
-  late final AnimationController _blink;
+  late final AnimationController _blinkCycle;
   late final AnimationController _mouth;
 
   @override
@@ -42,29 +42,23 @@ class _NeonRobotState extends State<NeonRobot> with TickerProviderStateMixin {
       vsync: this,
       duration: const Duration(milliseconds: 2600),
     )..repeat(reverse: true);
-    _blink = AnimationController(
+    // Blink without timers: a 4.2 s repeating cycle; the painter
+    // blinks briefly near the end of each cycle. (A Future.delayed
+    // blink leaves a pending fake timer that fails widget tests.)
+    _blinkCycle = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 200),
-    );
+      duration: const Duration(milliseconds: 4200),
+    )..repeat();
     _mouth = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 280),
     )..repeat(reverse: true);
-    _scheduleBlink();
-  }
-
-  void _scheduleBlink() {
-    Future.delayed(const Duration(seconds: 4), () {
-      if (!mounted) return;
-      _blink.forward().then((_) => _blink.reverse());
-      _scheduleBlink();
-    });
   }
 
   @override
   void dispose() {
     _bob.dispose();
-    _blink.dispose();
+    _blinkCycle.dispose();
     _mouth.dispose();
     super.dispose();
   }
@@ -84,7 +78,7 @@ class _NeonRobotState extends State<NeonRobot> with TickerProviderStateMixin {
         height: h,
         child: CustomPaint(
           painter: NeonRobotPainter(
-            blink: _blink,
+            blinkCycle: _blinkCycle,
             mouthOpen: widget.state == AvatarState.speaking ? _mouth : null,
           ),
         ),
@@ -115,29 +109,21 @@ class NeonRobotFace extends StatefulWidget {
 
 class _NeonRobotFaceState extends State<NeonRobotFace>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _blink;
+  late final AnimationController _blinkCycle;
 
   @override
   void initState() {
     super.initState();
-    _blink = AnimationController(
+    // Timer-free blink (see _NeonRobotState).
+    _blinkCycle = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 200),
-    );
-    _scheduleBlink();
-  }
-
-  void _scheduleBlink() {
-    Future.delayed(const Duration(seconds: 4), () {
-      if (!mounted) return;
-      _blink.forward().then((_) => _blink.reverse());
-      _scheduleBlink();
-    });
+      duration: const Duration(milliseconds: 4200),
+    )..repeat();
   }
 
   @override
   void dispose() {
-    _blink.dispose();
+    _blinkCycle.dispose();
     super.dispose();
   }
 
@@ -146,9 +132,20 @@ class _NeonRobotFaceState extends State<NeonRobotFace>
     return SizedBox(
       width: widget.size,
       height: widget.size,
-      child: CustomPaint(painter: _NeonRobotFacePainter(blink: _blink)),
+      child: CustomPaint(
+        painter: _NeonRobotFacePainter(blinkCycle: _blinkCycle),
+      ),
     );
   }
+}
+
+/// Blink amount (0 = eyes open, 1 = fully shut) for a point in the
+/// 4.2 s blink cycle: eyes stay open for the first 94% of the cycle,
+/// then shut and reopen over the last 6%. Pure function, unit-tested.
+double blinkAmountFor(double cycleValue) {
+  if (cycleValue < 0.94) return 0;
+  final p = (cycleValue - 0.94) / 0.06;
+  return p < 0.5 ? p * 2 : (1 - p) * 2;
 }
 
 /// Full-body robot painter. Draws in a 200x240 box, scaled to the widget
@@ -387,7 +384,7 @@ class NeonRobotPainter extends CustomPainter {
     );
 
     // Happy eyes: two cyan upward arcs (blink squashes them).
-    final blinkScale = 1.0 - 0.8 * blink.value;
+    final blinkScale = 1.0 - 0.8 * blinkAmountFor(blinkCycle.value);
     final cyan = Paint()
       ..color = const Color(0xFF22D3EE)
       ..style = PaintingStyle.stroke
@@ -475,9 +472,10 @@ class NeonRobotPainter extends CustomPainter {
 /// Face-only painter (100x100 box): antenna, head, ear rings, screen,
 /// happy eyes, smile. Used by [NeonRobotFace].
 class _NeonRobotFacePainter extends CustomPainter {
-  final Animation<double> blink;
+  final Animation<double> blinkCycle;
 
-  _NeonRobotFacePainter({required this.blink}) : super(repaint: blink);
+  _NeonRobotFacePainter({required this.blinkCycle})
+    : super(repaint: blinkCycle);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -567,7 +565,7 @@ class _NeonRobotFacePainter extends CustomPainter {
     );
 
     // Happy eyes (blink squashes them) + smile + blush.
-    final blinkScale = 1.0 - 0.8 * blink.value;
+    final blinkScale = 1.0 - 0.8 * blinkAmountFor(blinkCycle.value);
     final cyan = Paint()
       ..color = const Color(0xFF22D3EE)
       ..style = PaintingStyle.stroke
