@@ -18,6 +18,7 @@ import '../services/live_voice_controller.dart';
 import '../services/task_history_logger.dart';
 import '../services/voice_engine.dart';
 import '../widgets/assistant_avatar.dart';
+import '../widgets/live_waveform.dart';
 import '../widgets/message_bubble.dart';
 import '../services/telegram_service.dart';
 import '../services/chat_history_service.dart';
@@ -46,7 +47,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   VoiceSettings _voiceSettings = VoiceSettings();
   TaskPlan? _currentPlan;
   List<Map<String, dynamic>> _recentTasks = [];
-  AvatarStyle _avatarStyle = AvatarStyle.classic;
+  AvatarStyle _avatarStyle = AvatarStyle.robot;
   Color _avatarAccent = AppThemes.midnight.avatarAccent;
   String? _avatarCustomImage;
 
@@ -62,8 +63,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   LiveSettings _liveSettings = LiveSettings();
   LiveVoiceController? _liveController;
   bool _liveActive = false;
+  bool _liveConnecting = false;
   String _liveStatus = '';
   String _livePartial = '';
+  // Phase 3: last few live transcript lines for the compact live card.
+  final List<String> _liveLines = [];
   final BrowserService _browser = BrowserService.instance;
   String _lastUserSpeech = '';
   String _lastAssistantSpeech = '';
@@ -213,8 +217,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           visibility: NotificationVisibility.visibilitySecret,
           positionGravity: PositionGravity.auto,
           startPosition: const OverlayPosition(0, 200),
-          width: 72,
-          height: 72,
+          width: 64,
+          height: 64,
         );
       }
       // Background the app so the bubble shows on top of other apps.
@@ -326,8 +330,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       // Streaming TTS: feed chunks to the voice engine as they arrive so
       // the reply starts speaking before the full text arrives. If the
       // reply turns out to be an action JSON, stop feeding immediately.
+      // Phase 3: never speak text replies over a live session — the
+      // live model is already speaking.
       final ttsController = StreamController<String>();
-      final handsFreeSpeaking = _voiceSettings.handsFree;
+      final handsFreeSpeaking = _voiceSettings.handsFree && !_liveActive;
       if (handsFreeSpeaking) {
         unawaited(_voiceEngine?.speakStream(ttsController.stream));
       }
@@ -429,8 +435,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       } else {
         // Plain text response. Hands-free already spoke it sentence by
         // sentence while streaming; otherwise speak the full reply now
-        // (auto-voice is ON by default).
-        if (!handsFreeSpeaking) {
+        // (auto-voice is ON by default). Never over a live session.
+        if (!handsFreeSpeaking && !_liveActive) {
           await _voiceEngine?.speak(accumulated);
         }
         _loadRecentTasks();
@@ -477,8 +483,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         visibility: NotificationVisibility.visibilitySecret,
         positionGravity: PositionGravity.auto,
         startPosition: const OverlayPosition(0, 200),
-        width: 56,
-        height: 56,
+        width: 64,
+        height: 64,
       );
       await Future<void>.delayed(const Duration(milliseconds: 300));
     }
@@ -531,6 +537,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       await _liveController?.stop();
       setState(() {
         _liveActive = false;
+        _liveConnecting = false;
         _liveStatus = 'Live stopped.';
         _livePartial = '';
       });
@@ -546,9 +553,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       setState(() {
         if (isUser) {
           if (text.isNotEmpty) _lastUserSpeech = text;
+          if (isFinal && text.isNotEmpty) _pushLiveLine('You: $text');
         } else {
           _livePartial = isFinal ? '' : text;
-          if (isFinal && text.isNotEmpty) _lastAssistantSpeech = text;
+          if (isFinal && text.isNotEmpty) {
+            _lastAssistantSpeech = text;
+            _pushLiveLine(text);
+          }
         }
       });
     };
@@ -584,14 +595,24 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
     };
     _liveController = controller;
-    setState(() => _liveStatus = 'Connecting…');
+    setState(() {
+      _liveStatus = 'Connecting…';
+      _liveConnecting = true;
+      _liveLines.clear();
+    });
     try {
       await controller.start();
-      if (mounted) setState(() => _liveActive = true);
+      if (mounted) {
+        setState(() {
+          _liveActive = true;
+          _liveConnecting = false;
+        });
+      }
     } catch (e) {
       if (mounted) {
         setState(() {
           _liveActive = false;
+          _liveConnecting = false;
           _liveStatus = e.toString().replaceFirst('Exception: ', '');
         });
         ScaffoldMessenger.of(context).showSnackBar(
@@ -601,9 +622,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
+  /// Keep only the last 3 live transcript lines for the live card.
+  void _pushLiveLine(String line) {
+    _liveLines.add(line);
+    if (_liveLines.length > 3) _liveLines.removeAt(0);
+  }
+
   /// Mic button is now a hands-free mute/unmute toggle (Phase 1 item (e)):
   /// the mic stays open between turns while hands-free is on.
+  /// Phase 3: while a live session is active the live session owns the
+  /// mic — the ordinary hands-free toggle is disabled, not left as a
+  /// dead control.
   Future<void> _toggleVoice() async {
+    if (_liveActive) return;
     final engine = _voiceEngine;
     if (engine == null) return;
     if (engine.isHandsFree) {
@@ -743,8 +774,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         visibility: NotificationVisibility.visibilitySecret,
         positionGravity: PositionGravity.auto,
         startPosition: const OverlayPosition(0, 200),
-        width: 56,
-        height: 56,
+        width: 64,
+        height: 64,
       );
       if (_isLoading && _appLifecycleState == AppLifecycleState.paused) {
         // Give the overlay isolate time to attach its listener, then send the
@@ -864,6 +895,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
               // Glowing Agent pill + relay/live status (Phase 2)
               _buildModeSelector(isDark),
+
+              // Phase 3 compact live card — only while a live session is
+              // active or connecting: small avatar, LIVE pill, live
+              // voice + model, waveform, transcript lines, one-tap End.
+              if (_liveActive || _liveConnecting) _buildLiveCard(isDark),
 
               // Centre stage: big avatar, user speech above, assistant
               // voice bubble below (Phase 2 design reference)
@@ -1021,6 +1057,159 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
+  /// Phase 3 — compact live-conversation card. Small cute avatar, LIVE
+  /// status pill, the live voice + model actually in use, waveform,
+  /// last transcript lines, one-tap disconnect. While this is up the
+  /// ordinary mic/TTS controls are disabled (see [_toggleVoice]).
+  Widget _buildLiveCard(bool isDark) {
+    final model = _liveController?.activeModel ?? _liveSettings.model;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: isDark
+                ? [const Color(0xFF2A1B52), const Color(0xFF1B1533)]
+                : [const Color(0xFFF3EFFF), const Color(0xFFEDE9FE)],
+          ),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: Colors.redAccent.withOpacity(0.5),
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: const Color(0xFF7C3AED).withOpacity(0.25),
+              blurRadius: 14,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Column(
+          children: [
+            Row(
+              children: [
+                LiveAssistantAvatar(
+                  size: 44,
+                  style: _avatarStyle,
+                  accent: _avatarAccent,
+                  customImagePath: _avatarCustomImage,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.redAccent,
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  width: 6,
+                                  height: 6,
+                                  decoration: const BoxDecoration(
+                                    color: Colors.white,
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                                const SizedBox(width: 5),
+                                Text(
+                                  _liveConnecting
+                                      ? 'CONNECTING'
+                                      : 'LIVE',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: 0.8,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              '${_liveSettings.provider.shortLabel} · $model',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: isDark
+                                    ? const Color(0xFFC4B5FD)
+                                    : const Color(0xFF6D28D9),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        'Voice ${_liveSettings.voice} · ${_liveConnecting ? 'Connecting…' : _liveStatus}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: isDark
+                              ? const Color(0xFF94A3B8)
+                              : const Color(0xFF64748B),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                LiveWaveform(active: _liveActive),
+                const SizedBox(width: 8),
+                FilledButton.icon(
+                  onPressed: _toggleLive,
+                  icon: const Icon(Icons.call_end_rounded, size: 16),
+                  label: const Text('End'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: Colors.redAccent,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 0,
+                    ),
+                    minimumSize: const Size(0, 36),
+                  ),
+                ),
+              ],
+            ),
+            if (_liveLines.isNotEmpty || _livePartial.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  _livePartial.isNotEmpty
+                      ? _livePartial
+                      : _liveLines.last,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   /// Jarvis-style profile card (Phase 2 design reference):
   /// avatar + "Rakib Assistant — Always with you…" + Online pill,
   /// plus hands-free mic, Live voice and minimise-to-bubble buttons.
@@ -1029,7 +1218,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         decoration: BoxDecoration(
           gradient: LinearGradient(
             colors: isDark
@@ -1044,7 +1233,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         child: Row(
           children: [
             LiveAssistantAvatar(
-              size: 48,
+              size: 40,
               style: _avatarStyle,
               accent: _avatarAccent,
               customImagePath: _avatarCustomImage,
@@ -1132,10 +1321,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               color: _voiceSettings.handsFree
                   ? Theme.of(context).colorScheme.primary
                   : null,
-              tooltip: _voiceSettings.handsFree
+              tooltip: _liveActive
+                  ? 'Live is on — the live session handles the mic'
+                  : _voiceSettings.handsFree
                   ? 'Hands-free ON — tap to mute'
                   : 'Hands-free OFF — tap to listen',
-              onPressed: _toggleVoice,
+              onPressed: _liveActive ? () {} : _toggleVoice,
             ),
             _heroIconButton(
               icon: Icons.picture_in_picture_alt_rounded,
@@ -1612,20 +1803,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
             ),
           ),
-        if (_liveActive || _liveStatus.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 4),
-            child: Text(
-              _liveActive
-                  ? '● Live: ${_liveSettings.provider.shortLabel} — ${_liveStatus.isEmpty ? 'listening…' : _liveStatus}'
-                  : _liveStatus,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: _liveActive ? Colors.green : null,
-              ),
-            ),
-          ),
+        // Phase 3: live status lives in the compact live card below
+        // (_buildLiveCard) — no duplicate status line here.
       ],
     );
   }
@@ -1676,12 +1855,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ),
             ),
           SizedBox(
-            height: 190,
+            height: 160,
             child: Stack(
               alignment: Alignment.center,
               children: [
                 LiveAssistantAvatar(
-                  size: 150,
+                  size: 112,
                   style: _avatarStyle,
                   accent: _avatarAccent,
                   customImagePath: _avatarCustomImage,
@@ -1802,13 +1981,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.all(10),
+        padding: const EdgeInsets.all(8),
         decoration: BoxDecoration(
           color: color.withOpacity(0.15),
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(13),
           border: Border.all(color: color.withOpacity(0.5)),
         ),
-        child: Icon(icon, color: color, size: 22),
+        child: Icon(icon, color: color, size: 19),
       ),
     );
   }
@@ -2037,12 +2216,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   Text(
                     timeGreeting,
                     style: TextStyle(
-                      fontSize: 30,
+                      fontSize: 26,
                       fontWeight: FontWeight.w300,
                       color: isDark
                           ? const Color(0xFF94A3B8)
                           : const Color(0xFF64748B),
-                      letterSpacing: -1.5,
+                      letterSpacing: -1.2,
                       height: 1.1,
                     ),
                   ),
@@ -2050,10 +2229,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   Text(
                     'How can I help you?',
                     style: TextStyle(
-                      fontSize: 30,
+                      fontSize: 26,
                       fontWeight: FontWeight.w600,
                       color: Theme.of(context).colorScheme.primary,
-                      letterSpacing: -1.5,
+                      letterSpacing: -1.2,
                       height: 1.2,
                     ),
                   ),
@@ -2228,7 +2407,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     ? Colors.white
                     : Theme.of(context).colorScheme.primary,
               ),
-              onPressed: _isLoading ? null : _toggleVoice,
+              // Phase 3: disabled while live — the live session owns
+              // the mic. The tooltip says so instead of failing silently.
+              onPressed: (_isLoading || _liveActive) ? null : _toggleVoice,
             ),
           ),
           const SizedBox(width: 10),

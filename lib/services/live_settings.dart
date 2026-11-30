@@ -24,13 +24,45 @@ extension LiveProviderIdLabel on LiveProviderId {
       .firstWhere((e) => e.name == id, orElse: () => LiveProviderId.google);
 }
 
-/// Per-provider model + voice catalogues, verified 2026-11-30.
+/// Per-provider model + voice catalogues.
+///
+/// Phase 3 (2026-11-30) — Gemini Live models re-verified against the
+/// official docs at implementation time:
+/// - ai.google.dev/gemini-api/docs/models — "gemini-3.8-live" is the
+///   "Default Live API model for most low-latency voice agent experiences
+///   without reasoning delays", GA since 2026-09-15.
+/// - docs.cloud.google.com Gemini 3.8 Live guide — model IDs
+///   `gemini-3.8-live` and `gemini-3.8-live-extended-thinking`, GA,
+///   audio in 16 kHz PCM, audio out 24 kHz PCM, Live Avatar video output
+///   (audio-only by default here), async NON_BLOCKING function calling
+///   is the default, VAD / affective dialogue / proactive audio on by
+///   default.
+/// - OpenAI Realtime `gpt-realtime-2.1` / `gpt-realtime-2.1-mini`
+///   re-verified 2026-11-30 (OpenAI community announcement 2026-07-06).
+/// - Deepgram Voice Agent `nova-3` (listen) + `aura-2` (speak) +
+///   `gpt-4o-mini` (think) re-verified 2026-11-30
+///   (developers.deepgram.com voice-agent guides, updated 2026-11-07).
+/// - ElevenLabs Conversational AI signed-URL flow was verified in
+///   Phase 2 (2026-11-30) and was NOT re-checked in Phase 3 — the
+///   endpoint is unchanged in code; treat as verified-Phase-2.
 /// Defaults are GA (non-preview) models only — never a preview model.
 class LiveCatalog {
   static const Map<LiveProviderId, List<String>> models = {
     LiveProviderId.google: [
+      // Default first. Order = fallback order used by the connection
+      // test and by LiveVoiceController when a model 404s.
+      'gemini-3.8-live',
+      'gemini-3.8-live-extended-thinking',
+      // GA on the AI Studio Developer API. (The Vertex/Enterprise name
+      // for the same family is gemini-live-2.5-flash-native-audio; on
+      // AI Studio the equivalent preview id is
+      // gemini-2.5-flash-native-audio-preview-12-2025 — Phase 2 used
+      // the Vertex name as the AI Studio default, which is very likely
+      // why the models "no longer exist".)
       'gemini-live-2.5-flash-native-audio',
-      'gemini-2.5-flash-native-audio',
+      'gemini-2.5-flash-native-audio-preview-12-2025',
+      // Legacy preview — Google recommends updating to Gemini 3.8 Live.
+      'gemini-3.1-flash-live-preview',
     ],
     LiveProviderId.openAi: ['gpt-realtime-2.1', 'gpt-realtime-2.1-mini'],
     // Deepgram's think-model is the LLM Deepgram proxies to (OpenAI
@@ -39,6 +71,64 @@ class LiveCatalog {
     // ElevenLabs Conversational AI uses an agent_id, not a model id.
     LiveProviderId.elevenLabs: ['conversational-ai'],
   };
+
+  /// Short human label shown next to a model in Settings, e.g. a
+  /// legacy warning. Empty string = no note.
+  static String modelNote(LiveProviderId provider, String model) {
+    if (provider == LiveProviderId.google) {
+      if (model == 'gemini-3.1-flash-live-preview') {
+        return 'Legacy — Google recommends Gemini 3.8 Live';
+      }
+      if (model == 'gemini-2.5-flash-native-audio-preview-12-2025') {
+        return 'AI Studio preview id';
+      }
+      if (model == 'gemini-live-2.5-flash-native-audio') {
+        return 'GA (AI Studio)';
+      }
+      if (model == 'gemini-3.8-live-extended-thinking') {
+        return 'GA — higher reasoning';
+      }
+      if (model == 'gemini-3.8-live') return 'GA — default';
+    }
+    return '';
+  }
+
+  static bool isLegacyModel(LiveProviderId provider, String model) =>
+      provider == LiveProviderId.google &&
+      model == 'gemini-3.1-flash-live-preview';
+
+  /// Ordered fallback models for [provider] after [failedModel]:
+  /// the remaining catalog entries, in catalog order.
+  static List<String> fallbacksAfter(
+    LiveProviderId provider,
+    String failedModel,
+  ) {
+    final list = models[provider]!;
+    final idx = list.indexOf(failedModel);
+    if (idx < 0) return List<String>.from(list);
+    return list.sublist(idx + 1);
+  }
+
+  /// Phase 2 stored-model migration (applied on load, then saved):
+  /// - 'gemini-2.5-flash-native-audio' was never a valid AI Studio Live
+  ///   model id (it is a generateContent id) — it 404s on the Live
+  ///   endpoint, so migrate it to the new default.
+  /// - 'gemini-live-2.5-flash-native-audio' was the Phase 2 default and
+  ///   is still a valid GA id, but the user asked for 3.8 Live as the
+  ///   default — migrate stored copies to 'gemini-3.8-live'.
+  /// - Anything not in the current catalog migrates to the default.
+  static String migrateStoredModel(LiveProviderId provider, String stored) {
+    if (provider == LiveProviderId.google) {
+      if (stored == 'gemini-2.5-flash-native-audio' ||
+          stored == 'gemini-live-2.5-flash-native-audio') {
+        return 'gemini-3.8-live';
+      }
+    }
+    if (!models[provider]!.contains(stored)) {
+      return defaultModel(provider);
+    }
+    return stored;
+  }
 
   /// Prebuilt voices per provider.
   static const Map<LiveProviderId, List<String>> voices = {
@@ -136,6 +226,20 @@ class LiveSettings {
   String get model => models[provider] ?? LiveCatalog.defaultModel(provider);
   String get voice => voices[provider] ?? LiveCatalog.defaultVoice(provider);
 
+  /// Copy with one provider's model replaced (used by the connection
+  /// fallback: retry the same provider with the next verified model).
+  LiveSettings withModel(LiveProviderId p, String model) {
+    final next = Map<LiveProviderId, String>.from(models)..[p] = model;
+    return LiveSettings(
+      provider: provider,
+      models: next,
+      voices: Map<LiveProviderId, String>.from(voices),
+      relayMode: relayMode,
+      systemPrompt: systemPrompt,
+      useCustomSystemPrompt: useCustomSystemPrompt,
+    );
+  }
+
   static const String defaultSystemPrompt = '''
 You are Rakib Assistant, a helpful AI assistant that controls an Android phone for your owner Rakibul. You can perform device actions and also have normal conversations. Be concise, friendly and direct. Reply in the same language the user speaks to you (English or Bengali).
 
@@ -157,8 +261,13 @@ Rules: multi-step requests MUST use execute_task, never open_app. For normal con
     final models = <LiveProviderId, String>{};
     final voices = <LiveProviderId, String>{};
     for (final p in LiveProviderId.values) {
-      models[p] = prefs.getString('live_model_${p.name}') ??
-          LiveCatalog.defaultModel(p);
+      // Phase 3: migrate any stored Phase 2 model id to the current
+      // catalog (old default -> gemini-3.8-live, invalid ids -> default).
+      models[p] = LiveCatalog.migrateStoredModel(
+        p,
+        prefs.getString('live_model_${p.name}') ??
+            LiveCatalog.defaultModel(p),
+      );
       voices[p] = prefs.getString('live_voice_${p.name}') ??
           LiveCatalog.defaultVoice(p);
     }

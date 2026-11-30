@@ -10,6 +10,7 @@ import '../services/ai_service.dart';
 import '../services/app_log.dart';
 import '../services/avatar_state_service.dart';
 import '../services/browser_service.dart';
+import '../services/live_errors.dart';
 import '../services/live_settings.dart';
 import '../services/live_voice_controller.dart';
 import '../services/secure_settings_service.dart';
@@ -70,6 +71,10 @@ class _SettingsScreenState extends State<SettingsScreen>
   late TextEditingController _systemPromptController;
   String _liveStatus = '';
   bool _liveTesting = false;
+  // Phase 3: last structured live-connection test result (message +
+  // kind + detail + what was tried), so the UI can show a Retry button
+  // and the plain-word reason instead of a one-line SnackBar.
+  LiveTestResult? _liveTestResult;
   List<String> _systemTtsVoices = [];
   late TextEditingController _telegramAllowlistController;
   late TextEditingController _groqKeyController;
@@ -81,7 +86,7 @@ class _SettingsScreenState extends State<SettingsScreen>
   bool _telegramShareContactDetails = false;
   bool _telegramTrustedMode = false;
   bool _debugLogging = false;
-  AvatarStyle _avatarStyle = AvatarStyle.classic;
+  AvatarStyle _avatarStyle = AvatarStyle.robot;
   Color _avatarAccent = AppThemes.midnight.avatarAccent;
   String? _avatarCustomImage;
   String _themeId = AppThemes.midnight.id;
@@ -217,6 +222,26 @@ class _SettingsScreenState extends State<SettingsScreen>
     _liveStatus = await _liveSettings.configurationStatus();
     _systemTtsVoices = await SystemTtsEngine.fetchVoiceNames();
     if (mounted) setState(() {});
+  }
+
+  /// Phase 3: run the structured live-connection test (self-healing
+  /// model fallback, plain-word errors, Retry). The result stays on
+  /// screen; the status line also updates.
+  Future<void> _runLiveTest() async {
+    setState(() {
+      _liveTesting = true;
+      _liveStatus = 'Testing connection…';
+    });
+    final result = await testLiveConnectionDetailed(_liveSettings);
+    if (!mounted) return;
+    setState(() {
+      _liveTesting = false;
+      _liveTestResult = result;
+      _liveStatus = result.message;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(result.message)),
+    );
   }
 
   @override
@@ -1262,7 +1287,19 @@ class _SettingsScreenState extends State<SettingsScreen>
                 ),
                 items: LiveCatalog.models[_liveSettings.provider]!
                     .map(
-                      (m) => DropdownMenuItem(value: m, child: Text(m)),
+                      (m) {
+                        final note = LiveCatalog.modelNote(
+                          _liveSettings.provider,
+                          m,
+                        );
+                        return DropdownMenuItem(
+                          value: m,
+                          child: Text(
+                            note.isEmpty ? m : '$m — $note',
+                            style: const TextStyle(fontSize: 13),
+                          ),
+                        );
+                      },
                     )
                     .toList(),
                 onChanged: (val) {
@@ -1341,26 +1378,7 @@ class _SettingsScreenState extends State<SettingsScreen>
               ],
               const SizedBox(height: 12),
               FilledButton.icon(
-                onPressed: _liveTesting
-                    ? null
-                    : () async {
-                        setState(() {
-                          _liveTesting = true;
-                          _liveStatus = 'Testing connection…';
-                        });
-                        final result = await testLiveConnection(
-                          _liveSettings,
-                        );
-                        if (mounted) {
-                          setState(() {
-                            _liveTesting = false;
-                            _liveStatus = result;
-                          });
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text(result)),
-                          );
-                        }
-                      },
+                onPressed: _liveTesting ? null : _runLiveTest,
                 icon: _liveTesting
                     ? const SizedBox(
                         width: 16,
@@ -1370,6 +1388,78 @@ class _SettingsScreenState extends State<SettingsScreen>
                     : const Icon(Icons.wifi_tethering_rounded, size: 18),
                 label: const Text('Test live connection'),
               ),
+              // Phase 3: structured test result — plain-word reason,
+              // what was tried, raw detail, and a Retry button. Shown
+              // inline (not just a SnackBar) so the user can read it.
+              if (_liveTestResult != null) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: _liveTestResult!.success
+                        ? Colors.green.withOpacity(0.12)
+                        : Colors.red.withOpacity(0.10),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: _liveTestResult!.success
+                          ? Colors.green.withOpacity(0.4)
+                          : Colors.red.withOpacity(0.4),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            _liveTestResult!.success
+                                ? Icons.check_circle_rounded
+                                : Icons.error_rounded,
+                            color: _liveTestResult!.success
+                                ? Colors.green
+                                : Colors.redAccent,
+                            size: 18,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              _liveTestResult!.message,
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (_liveTestResult!.attemptedModels.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: Text(
+                            'Tried (${_liveTestResult!.attempts} attempt${_liveTestResult!.attempts == 1 ? '' : 's'}): ${_liveTestResult!.attemptedModels.join(', ')}',
+                            style: const TextStyle(fontSize: 11.5),
+                          ),
+                        ),
+                      if (_liveTestResult!.detail != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Text(
+                            _liveTestResult!.detail!,
+                            style: const TextStyle(fontSize: 11.5),
+                          ),
+                        ),
+                      if (!_liveTestResult!.success) ...[
+                        const SizedBox(height: 8),
+                        OutlinedButton.icon(
+                          onPressed: _liveTesting ? null : _runLiveTest,
+                          icon: const Icon(Icons.refresh_rounded, size: 16),
+                          label: const Text('Retry'),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: 8),
               const Text(
                 'If the key or model is missing, live voice honestly reports "not configured" — it never fakes a connection.',

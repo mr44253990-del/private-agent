@@ -99,7 +99,8 @@ void main() {
         contains('Rakib Assistant'),
       );
       // GA default model only — never a preview model.
-      expect(fresh.model, 'gemini-live-2.5-flash-native-audio');
+      // Phase 3: default is gemini-3.8-live (GA 2026-09-15).
+      expect(fresh.model, 'gemini-3.8-live');
     });
 
     test('unconfigured provider reports not-configured, never fake', () async {

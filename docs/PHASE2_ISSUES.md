@@ -182,11 +182,11 @@ Status: **found / fixed / not fixed (with reason)**.
   Deepgram proxies to; if Deepgram changes its hosted-model list the
   Settings field accepts any typed value, but the dropdown may go stale
   — check Deepgram's `/v1/agent/settings/think/models` endpoint.
-- **Gemini Live model list:** default is the GA
-  `gemini-live-2.5-flash-native-audio`. `gemini-3.8-live` was mentioned
-  in research but could not be confirmed in official docs at
-  implementation time, so it is NOT in the dropdown — add it only after
-  verifying it in AI Studio.
+- **Gemini Live model list:** FIXED in Phase 3 (2026-11-30) — see
+  docs/PHASE3_NOTES.md. Default is now the GA `gemini-3.8-live`
+  (verified in ai.google.dev + docs.cloud.google.com); stored Phase 2
+  defaults migrate to it on load; the old 2.5 ids remain as fallbacks.
+  `gemini-3.8-live` is CONFIRMED (was "unconfirmed" above).
 - **Release signing:** no release keystore secret exists in the repo, so
   the release APK is release-mode but debug-signed (same as Phase 1
   release) and will NOT update over the Phase-1 install — uninstall

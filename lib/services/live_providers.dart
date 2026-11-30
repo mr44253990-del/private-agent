@@ -174,15 +174,24 @@ abstract class _BaseLiveSession implements LiveSession {
   }
 }
 
-/// Google Gemini Live API (AI Studio key path, verified 2026-11-30).
+/// Google Gemini Live API (AI Studio key path, verified 2026-11-30,
+/// Phase 3 re-verified against ai.google.dev + docs.cloud.google.com).
 ///
 /// wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.
 /// v1beta.GenerativeService.BidiGenerateContent, header x-goog-api-key.
+/// Default model gemini-3.8-live (GA 2026-09-15; default Live API model).
 /// Setup: model "models/<id>", generationConfig.responseModalities
-/// ["AUDIO"], speechConfig prebuilt voice, input/output transcription on.
+/// ["AUDIO"], speechConfig prebuilt voice, input/output transcription on,
+/// realtimeInputConfig automaticActivityDetection (server VAD — 3.8 Live
+/// has VAD / affective dialogue / proactive audio on by default; the
+/// explicit config keeps 2.5-fallback models behaving the same).
 /// Audio in: realtimeInput.audio base64 PCM16 16 kHz.
 /// Audio out: serverContent.modelTurn.parts[].inlineData.data, PCM16 24 kHz.
 /// Tool calls: toolCall.functionCalls -> toolResponse.functionResponses.
+/// 3.8 Live calls tools NON_BLOCKING (async) by default and may send
+/// toolCallCancellation when an in-flight call is cancelled — handled
+/// (ignored) in [_onMessage]; the controller never re-issues a cancelled
+/// call, so no double action.
 class GeminiLiveSession extends _BaseLiveSession {
   final LiveSettings settings;
   GeminiLiveSession(this.settings);
@@ -227,6 +236,15 @@ class GeminiLiveSession extends _BaseLiveSession {
             'functionDeclarations': liveToolDeclarations(),
           },
         ],
+        'realtimeInputConfig': {
+          'automaticActivityDetection': {
+            'disabled': false,
+            'startOfSpeechSensitivity': 'HIGH',
+            'endOfSpeechSensitivity': 'HIGH',
+            'prefixPaddingMs': 20,
+            'silenceDurationMs': 500,
+          },
+        },
         'inputAudioTranscription': {},
         'outputAudioTranscription': {},
       },
@@ -273,6 +291,12 @@ class GeminiLiveSession extends _BaseLiveSession {
     }
     if (msg.containsKey('setupComplete')) {
       onConnected?.call();
+      return;
+    }
+    // Gemini 3.8 Live: the server may cancel an in-flight tool call
+    // (async NON_BLOCKING tools). Nothing to re-issue — just ignore it
+    // so a cancelled call is never executed twice.
+    if (msg.containsKey('toolCallCancellation')) {
       return;
     }
     final serverContent = msg['serverContent'] as Map<String, dynamic>?;
@@ -492,7 +516,9 @@ class OpenAiRealtimeSession extends _BaseLiveSession {
   }
 }
 
-/// Deepgram Voice Agent API (verified 2026-11-30).
+/// Deepgram Voice Agent API (verified 2026-11-30, re-verified Phase 3
+/// 2026-11-30 against developers.deepgram.com voice-agent guides:
+/// listen nova-3, think gpt-4o-mini, speak aura-2-<voice>-en).
 ///
 /// wss://agent.deepgram.com/v1/agent/converse, Authorization: Token <key>.
 /// First message is a Settings JSON (listen nova-3, think = chosen LLM,
@@ -617,7 +643,8 @@ class DeepgramVoiceAgentSession extends _BaseLiveSession {
   }
 }
 
-/// ElevenLabs Conversational AI (verified 2026-11-30).
+/// ElevenLabs Conversational AI (verified in Phase 2, 2026-11-30;
+/// NOT re-checked in Phase 3 — endpoint unchanged in code).
 ///
 /// GET https://api.elevenlabs.io/v1/convai/conversation/get_signed_url
 /// ?agent_id=<id> (xi-api-key when set) returns a signed wss:// URL.

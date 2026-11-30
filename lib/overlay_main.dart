@@ -9,9 +9,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'config/app_themes.dart';
 import 'models/chat_message.dart';
 import 'models/task_plan.dart';
+import 'services/action_handler.dart';
 import 'services/ai_service.dart';
 import 'services/app_log.dart';
 import 'services/avatar_state_service.dart';
+import 'services/live_settings.dart';
+import 'services/live_voice_controller.dart';
 import 'services/task_executor.dart';
 import 'services/screen_automation_service.dart';
 import 'services/app_launcher_service.dart';
@@ -19,6 +22,7 @@ import 'services/shizuku_service.dart';
 import 'services/chat_history_service.dart';
 import 'services/voice_engine.dart';
 import 'widgets/assistant_avatar.dart';
+import 'widgets/live_waveform.dart';
 import 'widgets/message_bubble.dart';
 
 class OverlayApp extends StatefulWidget {
@@ -28,7 +32,7 @@ class OverlayApp extends StatefulWidget {
   State<OverlayApp> createState() => _OverlayAppState();
 }
 
-enum _OverlayMode { bubble, mini, full }
+enum _OverlayMode { bubble, mini, full, live }
 
 class _OverlayAppState extends State<OverlayApp> {
   _OverlayMode _mode = _OverlayMode.bubble;
@@ -42,9 +46,21 @@ class _OverlayAppState extends State<OverlayApp> {
   String _currentStep = '';
   String _streamingSnippet = '';
   TaskPlan? _currentPlan;
-  AvatarStyle _avatarStyle = AvatarStyle.classic;
+  AvatarStyle _avatarStyle = AvatarStyle.robot;
   Color _avatarAccent = AppThemes.midnight.avatarAccent;
   String? _avatarCustomImage;
+
+  // Phase 3 — tap-the-bubble auto-connects a live voice session and
+  // shows a COMPACT live screen (never a huge panel first).
+  late final ActionHandler _actionHandler;
+  LiveSettings _liveSettings = LiveSettings();
+  LiveVoiceController? _liveController;
+  bool _liveActive = false;
+  bool _liveConnecting = false;
+  String _liveStatus = '';
+  String _liveError = '';
+  String _livePartial = '';
+  final List<String> _liveLines = [];
 
   late final AiService _aiService;
   late final ScreenAutomationService _screenService;
@@ -58,6 +74,7 @@ class _OverlayAppState extends State<OverlayApp> {
   @override
   void initState() {
     super.initState();
+    _actionHandler = ActionHandler();
     _initVoice();
 
     _aiService = AiService();
@@ -83,6 +100,7 @@ class _OverlayAppState extends State<OverlayApp> {
   void dispose() {
     _overlaySubscription?.cancel();
     _voiceEngine?.dispose();
+    unawaited(_liveController?.stop());
     _taskController.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -91,6 +109,7 @@ class _OverlayAppState extends State<OverlayApp> {
   Future<void> _initVoice() async {
     try {
       _voiceSettings = await VoiceSettings.load();
+      _liveSettings = await LiveSettings.load();
       _voiceEngine = VoiceEngine(_voiceSettings)
         ..onTranscript = (text) => _sendTask(text);
       final prefs = await SharedPreferences.getInstance();
@@ -225,6 +244,152 @@ class _OverlayAppState extends State<OverlayApp> {
     }
   }
 
+  // ------------------------------------------------------------------
+  // Phase 3 — bubble tap = auto-connect to Live (compact live screen).
+  // ------------------------------------------------------------------
+
+  /// Tap on the floating bubble: if a live session is already running,
+  /// show its compact screen; otherwise auto-connect to the configured
+  /// live provider — no big panel first. If Live is not configured, a
+  /// small clear message with a shortcut to Settings appears instead
+  /// of a fake connection or a huge panel.
+  Future<void> _onBubbleTap() async {
+    // A task is running in the background: show its progress (mini
+    // panel) instead of starting Live — that is what the user tapped
+    // to see.
+    if (_isSent || _currentStep.isNotEmpty) {
+      await _showMini();
+      return;
+    }
+    if (_liveActive) {
+      await _showLiveScreen();
+      return;
+    }
+    if (_liveConnecting) {
+      await _showLiveScreen();
+      return;
+    }
+    _liveSettings = await LiveSettings.load();
+    if (!await _liveSettings.isConfigured) {
+      setState(() {
+        _liveError = 'Live is not set up yet.';
+        _liveStatus = '';
+      });
+      await _showLiveScreen();
+      return;
+    }
+    await _showLiveScreen();
+    await _startLive();
+  }
+
+  Future<void> _showMini() async {
+    _savedBubblePosition = await FlutterOverlayWindow.getOverlayPosition();
+    final initialPosition = OverlayPosition(
+      10,
+      _savedBubblePosition?.y ?? 300,
+    );
+    await FlutterOverlayWindow.moveOverlay(initialPosition);
+    await FlutterOverlayWindow.resizeOverlay(300, 148, false);
+    if (mounted) setState(() => _mode = _OverlayMode.mini);
+  }
+
+  Future<void> _showLiveScreen() async {
+    _savedBubblePosition = await FlutterOverlayWindow.getOverlayPosition();
+    final initialPosition = OverlayPosition(
+      10,
+      _savedBubblePosition?.y ?? 300,
+    );
+    await FlutterOverlayWindow.moveOverlay(initialPosition);
+    await FlutterOverlayWindow.resizeOverlay(300, 196, false);
+    if (mounted) setState(() => _mode = _OverlayMode.live);
+  }
+
+  Future<void> _startLive() async {
+    final controller = LiveVoiceController(
+      settings: _liveSettings,
+      actionHandler: _actionHandler,
+      aiService: _aiService,
+    );
+    controller.onTranscript = (text, isFinal, isUser) {
+      if (!mounted) return;
+      setState(() {
+        if (isUser) {
+          if (isFinal && text.isNotEmpty) _pushLiveLine('You: $text');
+        } else {
+          _livePartial = isFinal ? '' : text;
+          if (isFinal && text.isNotEmpty) _pushLiveLine(text);
+        }
+      });
+    };
+    controller.onStatus = (m) {
+      if (!mounted) return;
+      setState(() {
+        _liveStatus = m;
+        if (m.contains('disconnected') && _liveActive) {
+          _liveActive = false;
+          _liveError = 'Live disconnected. Tap Retry to reconnect.';
+        }
+      });
+    };
+    controller.onError = (m) {
+      if (!mounted) return;
+      setState(() {
+        _liveError = m;
+        _liveConnecting = false;
+      });
+    };
+    _liveController = controller;
+    setState(() {
+      _liveConnecting = true;
+      _liveError = '';
+      _liveStatus = 'Connecting…';
+      _liveLines.clear();
+      _livePartial = '';
+    });
+    try {
+      await controller.start();
+      if (mounted) {
+        setState(() {
+          _liveActive = true;
+          _liveConnecting = false;
+          _liveError = '';
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _liveActive = false;
+          _liveConnecting = false;
+          _liveError = e.toString().replaceFirst('Exception: ', '');
+        });
+      }
+    }
+  }
+
+  Future<void> _stopLive() async {
+    await _liveController?.stop();
+    _liveController = null;
+    if (mounted) {
+      setState(() {
+        _liveActive = false;
+        _liveConnecting = false;
+        _liveStatus = 'Live stopped.';
+        _livePartial = '';
+      });
+    }
+  }
+
+  /// End the live session and go back to the slim bubble.
+  Future<void> _endLiveToBubble() async {
+    await _stopLive();
+    await _minimiseToBubble();
+  }
+
+  void _pushLiveLine(String line) {
+    _liveLines.add(line);
+    if (_liveLines.length > 3) _liveLines.removeAt(0);
+  }
+
   Future<void> _sendTask(String task) async {
     if (task.trim().isEmpty || _isSent) return;
 
@@ -337,35 +502,35 @@ class _OverlayAppState extends State<OverlayApp> {
 
   OverlayPosition? _savedBubblePosition;
 
-  /// Bubble (72x72 avatar) -> mini panel (300x140, live step + streaming
-  /// text) -> full panel (300x360) -> bubble. (Phase 1 item (f).)
+  /// Bubble (64x64 slim glass avatar) -> mini panel (300x148) ->
+  /// full panel (300x360) -> bubble. (Phase 1 item (f).)
+  /// Phase 3: tapping the bubble itself no longer opens the mini
+  /// panel — it auto-connects Live (see [_onBubbleTap]). This cycle is
+  /// for the mini/full panels' own buttons.
   Future<void> _toggleExpanded() async {
     if (_mode == _OverlayMode.bubble) {
-      _savedBubblePosition = await FlutterOverlayWindow.getOverlayPosition();
-      final initialPosition = OverlayPosition(
-        10,
-        _savedBubblePosition?.y ?? 300,
-      );
-      await FlutterOverlayWindow.moveOverlay(initialPosition);
-      await FlutterOverlayWindow.resizeOverlay(300, 140, false);
-      setState(() => _mode = _OverlayMode.mini);
-    } else if (_mode == _OverlayMode.mini) {
+      // Reached only from a non-tap path — keep the tap behaviour.
+      await _onBubbleTap();
+      return;
+    }
+    if (_mode == _OverlayMode.live) {
+      // Leave the live session running, back to the slim bubble.
+      await _minimiseToBubble();
+      return;
+    }
+    if (_mode == _OverlayMode.mini) {
       await FlutterOverlayWindow.resizeOverlay(300, 360, false);
       setState(() {
         _mode = _OverlayMode.full;
         _scrollToBottom();
       });
     } else {
-      await FlutterOverlayWindow.resizeOverlay(72, 72, true);
-      if (_savedBubblePosition != null) {
-        await FlutterOverlayWindow.moveOverlay(_savedBubblePosition!);
-      }
-      setState(() => _mode = _OverlayMode.bubble);
+      await _minimiseToBubble();
     }
   }
 
   Future<void> _minimiseToBubble() async {
-    await FlutterOverlayWindow.resizeOverlay(72, 72, true);
+    await FlutterOverlayWindow.resizeOverlay(64, 64, true);
     if (_savedBubblePosition != null) {
       await FlutterOverlayWindow.moveOverlay(_savedBubblePosition!);
     }
@@ -394,6 +559,267 @@ class _OverlayAppState extends State<OverlayApp> {
     await FlutterOverlayWindow.closeOverlay();
   }
 
+  Widget _miniGlassButton({
+    required IconData icon,
+    required Color color,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.all(7),
+        decoration: BoxDecoration(
+          color: Colors.white.withOpacity(0.10),
+          shape: BoxShape.circle,
+          border: Border.all(color: Colors.white.withOpacity(0.18)),
+        ),
+        child: Icon(icon, color: color, size: 18),
+      ),
+    );
+  }
+
+  /// Phase 3 — COMPACT live-conversation screen (300x196): small cute
+  /// avatar, LIVE pill + provider/model, waveform, last transcript
+  /// lines, mic note + End button. If Live is not configured, a small
+  /// clear message with a shortcut to Settings — never a fake
+  /// connection, never a huge panel. Chat button opens the mini panel
+  /// (the live session keeps running behind the bubble).
+  Widget _buildLiveScreen() {
+    final model = _liveController?.activeModel ?? _liveSettings.model;
+    final notConfigured = _liveError == 'Live is not set up yet.';
+    return Container(
+      width: 300,
+      height: 196,
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xF22A1B52), Color(0xF21B1533)],
+        ),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: const Color(0xFF7C3AED).withOpacity(0.55),
+          width: 1.2,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF7C3AED).withOpacity(0.35),
+            blurRadius: 16,
+            spreadRadius: 1,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              LiveAssistantAvatar(
+                size: 46,
+                style: _avatarStyle,
+                accent: _avatarAccent,
+                customImagePath: _avatarCustomImage,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: _liveActive
+                                ? Colors.redAccent
+                                : Colors.orange,
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Text(
+                            _liveActive
+                                ? 'LIVE'
+                                : _liveConnecting
+                                ? 'CONNECTING'
+                                : 'NOT LIVE',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.8,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            '${_liveSettings.provider.shortLabel} · $model',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFFC4B5FD),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      _liveConnecting
+                          ? 'Connecting…'
+                          : _liveActive
+                          ? 'Speak now — I am listening'
+                          : _liveStatus.isEmpty
+                          ? 'Tap Retry to connect'
+                          : _liveStatus,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: Color(0xFF94A3B8),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 6),
+              LiveWaveform(active: _liveActive),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: notConfigured
+                ? const Text(
+                    'Live voice is not set up yet — add an API key in Settings > Voice & Live first.',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12.5, color: Colors.white),
+                  )
+                : _liveError.isNotEmpty && !_liveActive
+                ? Text(
+                    _liveError,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: Color(0xFFFCA5A5),
+                    ),
+                  )
+                : Text(
+                    _livePartial.isNotEmpty
+                        ? _livePartial
+                        : _liveLines.isNotEmpty
+                        ? _liveLines.last
+                        : 'Say something…',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.white,
+                    ),
+                  ),
+          ),
+          Row(
+            children: [
+              if (notConfigured)
+                _liveButton(
+                  label: 'Open Settings',
+                  icon: Icons.settings_rounded,
+                  color: const Color(0xFF7C3AED),
+                  onTap: _openMainApp,
+                )
+              else if (!_liveActive && _liveError.isNotEmpty)
+                _liveButton(
+                  label: 'Retry',
+                  icon: Icons.refresh_rounded,
+                  color: const Color(0xFF7C3AED),
+                  onTap: () async {
+                    setState(() => _liveError = '');
+                    await _startLive();
+                  },
+                )
+              else if (_liveActive)
+                _liveButton(
+                  label: 'End',
+                  icon: Icons.call_end_rounded,
+                  color: Colors.redAccent,
+                  onTap: _endLiveToBubble,
+                ),
+              const SizedBox(width: 8),
+              _liveButton(
+                label: 'Chat',
+                icon: Icons.chat_bubble_outline_rounded,
+                color: const Color(0xFF4C3A8C),
+                onTap: _showMini,
+              ),
+              const Spacer(),
+              GestureDetector(
+                // Minimise keeps a running live session alive behind
+                // the bubble (green dot) — tap the bubble to return.
+                onTap: _minimiseToBubble,
+                child: Container(
+                  padding: const EdgeInsets.all(7),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.10),
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: Colors.white.withOpacity(0.18),
+                    ),
+                  ),
+                  child: const Icon(
+                    Icons.remove,
+                    color: Colors.white70,
+                    size: 16,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _liveButton({
+    required String label,
+    required IconData icon,
+    required Color color,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(
+          color: color,
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 15, color: Colors.white),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Material(
@@ -404,45 +830,103 @@ class _OverlayAppState extends State<OverlayApp> {
 
   Widget _buildContent() {
     if (_mode == _OverlayMode.bubble) {
+      // Phase 3 — slim glassy bubble: dark translucent purple, thin
+      // glowing border, the slim robot inside (not a plain fat circle).
+      // A green dot means a live session is running behind it; red
+      // means it is connecting.
       return GestureDetector(
-        onTap: _toggleExpanded,
+        onTap: _onBubbleTap,
         child: SizedBox.expand(
-          child: LiveAssistantAvatar(
-            size: 72,
-            style: _avatarStyle,
-            accent: _avatarAccent,
-            customImagePath: _avatarCustomImage,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              Container(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(20),
+                  gradient: const LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [Color(0xE62A1B52), Color(0xE61B1533)],
+                  ),
+                  border: Border.all(
+                    color: const Color(0xFF7C3AED).withOpacity(0.65),
+                    width: 1.5,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: const Color(0xFF7C3AED).withOpacity(0.45),
+                      blurRadius: 12,
+                      offset: const Offset(0, 3),
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.all(5),
+                child: LiveAssistantAvatar(
+                  size: 52,
+                  style: _avatarStyle,
+                  accent: _avatarAccent,
+                  customImagePath: _avatarCustomImage,
+                ),
+              ),
+              if (_liveActive || _liveConnecting)
+                Positioned(
+                  right: 3,
+                  top: 3,
+                  child: Container(
+                    width: 11,
+                    height: 11,
+                    decoration: BoxDecoration(
+                      color: _liveActive ? Colors.green : Colors.redAccent,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white, width: 1.5),
+                    ),
+                  ),
+                ),
+            ],
           ),
         ),
       );
     }
 
+    if (_mode == _OverlayMode.live) {
+      return _buildLiveScreen();
+    }
+
     if (_mode == _OverlayMode.mini) {
-      // Mini panel: avatar + live step + streaming text + progress.
+      // Phase 3 mini panel: dark glass, slim avatar, tidier type.
       final plan = _currentPlan;
       return GestureDetector(
         onTap: _toggleExpanded,
         child: Container(
           width: 300,
-          height: 140,
+          height: 148,
           decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: const Color(0xFFEAEAEA), width: 1),
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xF22A1B52), Color(0xF21B1533)],
+            ),
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(
+              color: const Color(0xFF7C3AED).withOpacity(0.55),
+              width: 1.2,
+            ),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withOpacity(0.15),
-                blurRadius: 12,
-                spreadRadius: 2,
+                color: const Color(0xFF7C3AED).withOpacity(0.35),
+                blurRadius: 16,
+                spreadRadius: 1,
                 offset: const Offset(0, 4),
               ),
             ],
           ),
-          padding: const EdgeInsets.all(10),
+          padding: const EdgeInsets.all(12),
           child: Row(
             children: [
               LiveAssistantAvatar(
-                size: 52,
+                size: 46,
                 style: _avatarStyle,
                 accent: _avatarAccent,
                 customImagePath: _avatarCustomImage,
@@ -460,27 +944,34 @@ class _OverlayAppState extends State<OverlayApp> {
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.black87,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
                       ),
                     ),
                     if (_streamingSnippet.isNotEmpty &&
                         _streamingSnippet != _currentStep)
-                      Text(
-                        _streamingSnippet,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 11,
-                          color: Colors.black54,
+                      Padding(
+                        padding: const EdgeInsets.only(top: 3),
+                        child: Text(
+                          _streamingSnippet,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            color: Color(0xFFC4B5FD),
+                          ),
                         ),
                       ),
                     if (plan != null) ...[
-                      const SizedBox(height: 6),
-                      LinearProgressIndicator(
-                        value: plan.progress,
+                      const SizedBox(height: 8),
+                      ClipRRect(
                         borderRadius: BorderRadius.circular(4),
+                        child: LinearProgressIndicator(
+                          value: plan.progress,
+                          backgroundColor: Colors.white.withOpacity(0.15),
+                          color: const Color(0xFFA855F7),
+                        ),
                       ),
                     ],
                   ],
@@ -489,24 +980,16 @@ class _OverlayAppState extends State<OverlayApp> {
               Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  GestureDetector(
+                  _miniGlassButton(
+                    icon: _isListening ? Icons.mic : Icons.mic_none,
+                    color: _isListening ? Colors.redAccent : Colors.white,
                     onTap: _toggleListening,
-                    child: Icon(
-                      _isListening ? Icons.mic : Icons.mic_none,
-                      color: _isListening
-                          ? Colors.red
-                          : const Color(0xFF4F46E5),
-                      size: 20,
-                    ),
                   ),
-                  const SizedBox(height: 10),
-                  GestureDetector(
+                  const SizedBox(height: 8),
+                  _miniGlassButton(
+                    icon: Icons.remove,
+                    color: Colors.white70,
                     onTap: _minimiseToBubble,
-                    child: const Icon(
-                      Icons.remove,
-                      color: Colors.black54,
-                      size: 18,
-                    ),
                   ),
                 ],
               ),
@@ -516,7 +999,8 @@ class _OverlayAppState extends State<OverlayApp> {
       );
     }
 
-    // Full Chat Interface Panel
+    // Full Chat Interface Panel — Phase 3: dark purple glass, like the
+    // rest of the overlay, instead of the old white panel.
     return OverflowBox(
       minWidth: 300,
       maxWidth: 300,
@@ -527,14 +1011,21 @@ class _OverlayAppState extends State<OverlayApp> {
         width: 300,
         height: 360,
         decoration: BoxDecoration(
-          color: Colors.white,
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xF22A1B52), Color(0xF21B1533)],
+          ),
           borderRadius: BorderRadius.circular(24),
-          border: Border.all(color: const Color(0xFFEAEAEA), width: 1),
+          border: Border.all(
+            color: const Color(0xFF7C3AED).withOpacity(0.55),
+            width: 1.2,
+          ),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withOpacity(0.15),
-              blurRadius: 12,
-              spreadRadius: 2,
+              color: const Color(0xFF7C3AED).withOpacity(0.35),
+              blurRadius: 16,
+              spreadRadius: 1,
               offset: const Offset(0, 4),
             ),
           ],
@@ -546,7 +1037,7 @@ class _OverlayAppState extends State<OverlayApp> {
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               decoration: const BoxDecoration(
                 border: Border(
-                  bottom: BorderSide(color: Color(0xFFF2F2F2), width: 1),
+                  bottom: BorderSide(color: Color(0xFF3B2D6B), width: 1),
                 ),
               ),
               child: Row(
@@ -567,7 +1058,7 @@ class _OverlayAppState extends State<OverlayApp> {
                         style: TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w600,
-                          color: Colors.black87,
+                          color: Colors.white,
                         ),
                       ),
                     ],
@@ -583,7 +1074,7 @@ class _OverlayAppState extends State<OverlayApp> {
                             padding: EdgeInsets.symmetric(horizontal: 8),
                             child: Icon(
                               Icons.open_in_new_rounded,
-                              color: Colors.black45,
+                              color: Colors.white70,
                               size: 18,
                             ),
                           ),
@@ -593,13 +1084,13 @@ class _OverlayAppState extends State<OverlayApp> {
                         onTap: _toggleExpanded,
                         child: Container(
                           padding: const EdgeInsets.all(4),
-                          decoration: const BoxDecoration(
-                            color: Color(0xFFF2F2F5),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withOpacity(0.10),
                             shape: BoxShape.circle,
                           ),
                           child: const Icon(
                             Icons.remove,
-                            color: Colors.black54,
+                            color: Colors.white70,
                             size: 12,
                           ),
                         ),
@@ -613,7 +1104,7 @@ class _OverlayAppState extends State<OverlayApp> {
             // Message Log List
             Expanded(
               child: Container(
-                color: const Color(0xFFF8FAFC),
+                color: Colors.transparent,
                 child: ListView.builder(
                   controller: _scrollController,
                   physics: const BouncingScrollPhysics(),
@@ -629,9 +1120,9 @@ class _OverlayAppState extends State<OverlayApp> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               decoration: const BoxDecoration(
-                color: Colors.white,
+                color: Colors.transparent,
                 border: Border(
-                  top: BorderSide(color: Color(0xFFF2F2F2), width: 1),
+                  top: BorderSide(color: Color(0xFF3B2D6B), width: 1),
                 ),
                 borderRadius: BorderRadius.vertical(
                   bottom: Radius.circular(24),
@@ -646,12 +1137,10 @@ class _OverlayAppState extends State<OverlayApp> {
                         vertical: 2,
                       ),
                       decoration: BoxDecoration(
-                        color: Theme.of(context).colorScheme.surface,
+                        color: Colors.white.withOpacity(0.08),
                         borderRadius: BorderRadius.circular(24),
                         border: Border.all(
-                          color: Theme.of(
-                            context,
-                          ).colorScheme.onSurface.withValues(alpha: 0.08),
+                          color: Colors.white.withOpacity(0.15),
                           width: 1.2,
                         ),
                       ),
@@ -662,13 +1151,13 @@ class _OverlayAppState extends State<OverlayApp> {
                               controller: _taskController,
                               style: const TextStyle(
                                 fontSize: 12,
-                                color: Colors.black87,
+                                color: Colors.white,
                               ),
                               decoration: const InputDecoration(
                                 hintText: 'Type a command...',
                                 hintStyle: TextStyle(
                                   fontSize: 11.5,
-                                  color: Colors.grey,
+                                  color: Color(0xFF94A3B8),
                                 ),
                                 border: InputBorder.none,
                                 isDense: true,
@@ -703,7 +1192,7 @@ class _OverlayAppState extends State<OverlayApp> {
                             padding: EdgeInsets.all(6),
                             child: CircularProgressIndicator(
                               strokeWidth: 2,
-                              color: Colors.black,
+                              color: Colors.white,
                             ),
                           ),
                         )
