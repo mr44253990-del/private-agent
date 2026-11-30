@@ -21,6 +21,7 @@ dependencies:
   audioplayers: ^6.4.0
   connectivity_plus: ^6.1.0
   archive: ^4.0.0
+  webview_flutter: ^4.9.0
   path: ^1.9.0
   flutter_piper_tts: ^0.5.2
 

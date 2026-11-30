@@ -19,6 +19,10 @@ class SecureSettingsService {
   static const String assemblyAiApiKeyKey = 'assemblyai_api_key';
   static const String elevenLabsApiKeyKey = 'elevenlabs_api_key';
   static const String cartesiaApiKeyKey = 'cartesia_api_key';
+  // Phase 2 — live voice provider keys (never in plain text, never in git).
+  static const String googleLiveApiKeyKey = 'google_live_api_key';
+  static const String openAiApiKeyKey = 'openai_api_key';
+  static const String elevenLabsAgentIdKey = 'elevenlabs_agent_id';
 
   /// All keys that must never be stored in plaintext SharedPreferences.
   static const List<String> secretKeys = [
@@ -29,6 +33,9 @@ class SecureSettingsService {
     assemblyAiApiKeyKey,
     elevenLabsApiKeyKey,
     cartesiaApiKeyKey,
+    googleLiveApiKeyKey,
+    openAiApiKeyKey,
+    elevenLabsAgentIdKey,
   ];
 
   static Future<String?> read(String key) => _storage.read(key: key);

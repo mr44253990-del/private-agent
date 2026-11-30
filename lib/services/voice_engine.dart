@@ -70,6 +70,11 @@ class VoiceSettings {
   double ttsPitch;
   String elevenLabsVoiceId;
   String cartesiaVoiceId;
+  /// System TTS voice name (flutter_tts voice `name`, '' = device default).
+  /// Phase 2 fix: this field did not exist at all — there was no way to
+  /// pick a system voice, and no code ever called setVoice, so any voice
+  /// choice could never take effect.
+  String systemTtsVoiceName;
 
   VoiceSettings({
     this.handsFree = true,
@@ -81,6 +86,7 @@ class VoiceSettings {
     this.ttsPitch = 1.0,
     this.elevenLabsVoiceId = '21m00Tcm4TlvDq8ikWAM',
     this.cartesiaVoiceId = '',
+    this.systemTtsVoiceName = '',
   });
 
   static Future<VoiceSettings> load() async {
@@ -96,6 +102,7 @@ class VoiceSettings {
       elevenLabsVoiceId:
           prefs.getString('voice_elevenlabs_voice') ?? '21m00Tcm4TlvDq8ikWAM',
       cartesiaVoiceId: prefs.getString('voice_cartesia_voice') ?? '',
+      systemTtsVoiceName: prefs.getString('voice_system_tts_voice') ?? '',
     );
   }
 
@@ -110,6 +117,7 @@ class VoiceSettings {
     await prefs.setDouble('voice_tts_pitch', ttsPitch);
     await prefs.setString('voice_elevenlabs_voice', elevenLabsVoiceId);
     await prefs.setString('voice_cartesia_voice', cartesiaVoiceId);
+    await prefs.setString('voice_system_tts_voice', systemTtsVoiceName);
   }
 
   String get sttLocale => language == 'bn' ? 'bn-BD' : 'en-US';
@@ -442,10 +450,18 @@ abstract class TtsEngine {
 }
 
 /// On-device system TTS.
+///
+/// Phase 2 voice-persistence fix: the old implementation configured
+/// language/rate/pitch exactly ONCE per engine instance behind a
+/// `_configured` flag, and never called `setVoice` at all — so a voice
+/// (or rate/pitch) change made in Settings had no effect on the engine
+/// that was already running, and the choice silently reverted on the
+/// next launch. Now every [speak] re-applies language, rate, pitch AND
+/// the saved voice name, so the persisted choice is what you hear.
 class SystemTtsEngine implements TtsEngine {
   final FlutterTts _tts = FlutterTts();
   Completer<void>? _done;
-  bool _configured = false;
+  bool _handlersConfigured = false;
 
   @override
   String get id => TtsEngineId.system.name;
@@ -456,25 +472,51 @@ class SystemTtsEngine implements TtsEngine {
   @override
   String get unavailableReason => '';
 
+  /// Names of the voices the device offers (for the Settings dropdown).
+  static Future<List<String>> fetchVoiceNames() async {
+    try {
+      final tts = FlutterTts();
+      final voices = await tts.getVoices;
+      final names = <String>[];
+      for (final v in voices) {
+        final name = (v as Map?)?['name']?.toString();
+        if (name != null && name.isNotEmpty) names.add(name);
+      }
+      names.sort();
+      return names;
+    } catch (_) {
+      return [];
+    }
+  }
+
   Future<void> _configure(VoiceSettings s) async {
-    if (_configured) return;
+    if (!_handlersConfigured) {
+      await _tts.awaitSpeakCompletion(true);
+      _tts.setCompletionHandler(() => _done?.complete());
+      _tts.setCancelHandler(() => _done?.complete());
+      _tts.setErrorHandler((_) => _done?.complete());
+      _handlersConfigured = true;
+    }
+    // Applied on EVERY speak, not once — this is the persistence fix.
     await _tts.setLanguage(s.sttLocale);
     await _tts.setSpeechRate(s.ttsRate);
     await _tts.setPitch(s.ttsPitch);
     await _tts.setVolume(1.0);
-    await _tts.awaitSpeakCompletion(true);
-    _tts.setCompletionHandler(() => _done?.complete());
-    _tts.setCancelHandler(() => _done?.complete());
-    _tts.setErrorHandler((_) => _done?.complete());
-    _configured = true;
+    if (s.systemTtsVoiceName.isNotEmpty) {
+      try {
+        await _tts.setVoice({
+          'name': s.systemTtsVoiceName,
+          'locale': s.sttLocale,
+        });
+      } catch (_) {
+        // Unknown voice name on this device — fall back to default.
+      }
+    }
   }
 
   @override
   Future<void> speak(String text, VoiceSettings settings) async {
     await _configure(settings);
-    await _tts.setLanguage(settings.sttLocale);
-    await _tts.setSpeechRate(settings.ttsRate);
-    await _tts.setPitch(settings.ttsPitch);
     _done = Completer<void>();
     await _tts.speak(text);
     await _done!.future.timeout(
@@ -698,6 +740,20 @@ class VoiceEngine {
 
   bool get isHandsFree => _handsFree;
   bool get isSpeaking => _speaking;
+
+  /// Phase 2 voice-persistence fix: swap in freshly loaded settings and
+  /// drop the cached engines so the next utterance is built from the new
+  /// settings (new voice, new engine, new rate/pitch). Home calls this
+  /// whenever Settings returns or the app resumes, so a voice change in
+  /// Settings takes effect immediately — no restart, no stale voice.
+  Future<void> applySettings(VoiceSettings fresh) async {
+    final wasHandsFree = _handsFree;
+    if (wasHandsFree) await stopHandsFree();
+    settings = fresh;
+    _stt = null;
+    _tts = null;
+    if (wasHandsFree && fresh.handsFree) await startHandsFree();
+  }
 
   SttEngine _buildStt() => switch (settings.sttEngine) {
     SttEngineId.vosk => VoskSttEngine(),

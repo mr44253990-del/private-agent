@@ -49,6 +49,20 @@ class MainActivity : FlutterActivity() {
                     when (call.method) {
                         "ping" -> result.success(true)
 
+                        // Phase 2: minimise-to-bubble. The Dart side shows
+                        // the overlay and then backgrounds this activity so
+                        // the bubble is actually visible; without this the
+                        // app stayed in front and the bubble never appeared.
+                        "moveTaskToBack" -> {
+                            val activity = context as? android.app.Activity
+                            if (activity != null) {
+                                activity.moveTaskToBack(true)
+                                result.success(true)
+                            } else {
+                                result.error("NO_ACTIVITY", "No activity to background", null)
+                            }
+                        }
+
                         "logToNative" -> {
                             val msg = call.argument<String>("message") ?: ""
                             android.util.Log.d("RakibAssistantDart", msg)

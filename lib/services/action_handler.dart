@@ -2,6 +2,7 @@ import '../models/agent_action.dart';
 import '../models/chat_message.dart';
 import '../models/task_plan.dart';
 import 'app_launcher_service.dart';
+import 'browser_service.dart';
 import 'contacts_service.dart';
 import 'communication_service.dart';
 import 'alarm_service.dart';
@@ -25,6 +26,28 @@ class ActionHandler {
 
   /// The currently running task executor, if any
   TaskExecutor? _currentExecutor;
+
+  static const Set<String> _knownActions = {
+    'open_app',
+    'launch_package',
+    'make_call',
+    'send_sms',
+    'search_contact',
+    'set_alarm',
+    'set_timer',
+    'set_volume',
+    'set_brightness',
+    'run_adb_command',
+    'send_email',
+    'open_url',
+    'open_browser',
+    'read_screen',
+    'click_element',
+    'type_on_screen',
+    'scroll_screen',
+    'press_back',
+    'execute_task',
+  };
 
   /// Execute an action and return the result
   Future<AgentActionResult> execute(
@@ -116,6 +139,21 @@ class ActionHandler {
           );
           break;
 
+        case 'open_browser':
+          // Phase 2: open a page in the assistant's own background
+          // browser (tabs + login persist). Previously there was no such
+          // action at all — "open Google" fell through to open_url or to
+          // plain text, so nothing happened inside the app.
+          final browserUrl = action.params['url'] as String? ?? '';
+          if (browserUrl.isEmpty) {
+            result = 'No URL given to open in the browser.';
+            break;
+          }
+          await BrowserService.instance.load();
+          await BrowserService.instance.openUrl(browserUrl, asAgent: true);
+          result = 'Opened $browserUrl in the assistant browser.';
+          break;
+
         // ─── Screen Automation Actions ────────────────────────
 
         case 'read_screen':
@@ -123,6 +161,11 @@ class ActionHandler {
           break;
 
         case 'click_element':
+          // Phase 2: verify-after-tap — snapshot the screen before the
+          // tap, re-read it after, and only report success if something
+          // actually changed. A tap that silently did nothing used to be
+          // reported as success.
+          final beforeClick = await _screenAutomation.getScreenDescription();
           final used = await _screenAutomation.clickElement(
             text: action.params['text'] as String?,
             x: (action.params['x'] as num?)?.toDouble(),
@@ -131,9 +174,15 @@ class ActionHandler {
                 ?.map((e) => (e as num).toInt())
                 .toList(),
           );
-          result = used != null
-              ? 'Clicked via $used'
-              : 'Could not find "${action.params['text']}" to click';
+          if (used == null) {
+            result = 'Could not find "${action.params['text']}" to click';
+            break;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 500));
+          final afterClick = await _screenAutomation.getScreenDescription();
+          result = afterClick != beforeClick
+              ? 'Clicked via $used (screen changed afterwards)'
+              : 'Clicked via $used but the screen did not change — the tap may not have worked';
           break;
 
         case 'type_on_screen':
@@ -178,10 +227,28 @@ class ActionHandler {
           result = action.response;
       }
 
+      // Phase 2: success used to be hardcoded `true` — a "Could not
+      // find…", "Cannot open…" or "Error…" result was still reported as
+      // a completed task, which is why actions looked done while nothing
+      // happened. Failure phrases now mean failure, and an action name
+      // the assistant does not support is a failure, not a silent chat.
+      final lower = result.toLowerCase();
+      final failed =
+          lower.startsWith('could not') ||
+          lower.startsWith('cannot') ||
+          lower.startsWith('error') ||
+          lower.startsWith('failed') ||
+          lower.contains('did not change') ||
+          lower.contains('not available') ||
+          lower.contains('no url given') ||
+          (!_knownActions.contains(action.action) &&
+              action.action != 'general_query');
       return AgentActionResult(
         actionType: action.action,
-        success: true,
-        details: result,
+        success: !failed,
+        details: failed && !_knownActions.contains(action.action)
+            ? 'Unknown action "${action.action}" — the assistant cannot do that yet.'
+            : result,
       );
     } catch (e) {
       return AgentActionResult(
