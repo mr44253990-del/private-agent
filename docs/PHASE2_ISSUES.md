@@ -120,6 +120,35 @@ Status: **found / fixed / not fixed (with reason)**.
   `dart_piper_tts`, arm64+x86_64 debug). Release APK is arm64-only
   (Piper native lib is arm64-only) — same constraint as Phase 1 release.
 
+## RunCloud findings (2026-11-30, debug APK run 46345476395, emulator Pixel Android 16 x86_64)
+
+- **Home profile-card overflow — FOUND + FIXED:** the hero header row
+  (56px avatar + Online pill + three 48px IconButtons) overflowed by
+  81px on a 411dp-wide phone (`RIGHT OVERFLOWED BY 81 PIXELS`, screenshot
+  `24-wait2.png`). Fix: avatar 48px, Online moved into the status line
+  as a green dot + text, three buttons shrunk to 36px `_heroIconButton`,
+  name/status ellipsised. Re-verification on emulator pending (next
+  session); CI analyze + tests are the gate in the meantime.
+- **Onboarding models-fetch hang — FOUND + FIXED (pre-existing):**
+  `AiService.fetchAvailableModels` had no timeout, so Finish Setup on
+  the Local provider hung ~4 minutes against a dead
+  `http://10.0.2.2:1234/v1` before reaching Home. Fix: 15s
+  `.timeout()` on the request. (Local/Ollama still proceed with an
+  empty model list, as before.)
+- **RunCloud verified:** app installs, launches, zero FATAL lines;
+  onboarding Welcome → Permissions (Mic/Overlay/Notifications ✓,
+  Accessibility granted via Settings → Allow) → AI Setup (Local Server,
+  no key) → new Jarvis Home renders (top bar, profile card, glowing
+  Agent pill, centre avatar + floating icons, "Hello. How can I help
+  you?", suggestions, mic + text field + send, honest "API not
+  configured" banner); grouped Settings renders (Avatar & Theme,
+  Appearance, Colour Theme, Assistant Avatar). Screenshots in
+  `~/workspace/exports/rakib-assistant-v2/runcloud/` (01–25).
+- **Not verified on emulator:** minimise-to-bubble tap, browser preview
+  card (needs an agent browser task), live-voice connect (needs real
+  keys), chat send (needs an AI key/server) — all need Rakibul's phone
+  or keys.
+
 ## Not fixed / not verified (honest limits)
 
 - **Real-phone testing:** NOT done — no Infinix in this session. The

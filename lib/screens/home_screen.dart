@@ -1044,23 +1044,26 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         child: Row(
           children: [
             LiveAssistantAvatar(
-              size: 56,
+              size: 48,
               style: _avatarStyle,
               accent: _avatarAccent,
               customImagePath: _avatarCustomImage,
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: 10),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     children: [
-                      const Text(
-                        'Rakib Assistant',
-                        style: TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w800,
+                      const Flexible(
+                        child: Text(
+                          'Rakib Assistant',
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                          ),
                         ),
                       ),
                       const SizedBox(width: 4),
@@ -1071,84 +1074,95 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       ),
                     ],
                   ),
-                  ValueListenableBuilder<String>(
-                    valueListenable: svc.statusText,
-                    builder: (_, status, __) => Text(
-                      status.isEmpty
-                          ? (_voiceSettings.handsFree
-                                ? 'Always with you… 💜 Listening'
-                                : 'Always with you… 💜')
-                          : status,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        color: isDark
-                            ? const Color(0xFF94A3B8)
-                            : const Color(0xFF64748B),
+                  Row(
+                    children: [
+                      ValueListenableBuilder<String>(
+                        valueListenable: svc.statusText,
+                        builder: (_, status, __) => Flexible(
+                          child: Text(
+                            status.isEmpty
+                                ? (_voiceSettings.handsFree
+                                      ? 'Always with you… 💜 Listening'
+                                      : 'Always with you… 💜')
+                                : status,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: isDark
+                                  ? const Color(0xFF94A3B8)
+                                  : const Color(0xFF64748B),
+                            ),
+                          ),
+                        ),
                       ),
-                    ),
+                      const SizedBox(width: 6),
+                      const CircleAvatar(
+                        radius: 4,
+                        backgroundColor: Colors.green,
+                      ),
+                      const SizedBox(width: 4),
+                      const Text(
+                        'Online',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.green,
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
             ),
-            Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 10,
-                vertical: 5,
-              ),
-              decoration: BoxDecoration(
-                color: Colors.green.withOpacity(0.15),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: Colors.green.withOpacity(0.4)),
-              ),
-              child: const Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  CircleAvatar(radius: 4, backgroundColor: Colors.green),
-                  SizedBox(width: 6),
-                  Text(
-                    'Online',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            IconButton(
-              icon: Icon(
-                _liveActive
-                    ? Icons.graphic_eq_rounded
-                    : Icons.record_voice_over_rounded,
-                color: _liveActive ? Colors.redAccent : null,
-              ),
+            _heroIconButton(
+              icon: _liveActive
+                  ? Icons.graphic_eq_rounded
+                  : Icons.record_voice_over_rounded,
+              color: _liveActive ? Colors.redAccent : null,
               tooltip: _liveActive
                   ? 'Stop live voice'
                   : 'Start live voice (Gemini Live / provider in Settings)',
               onPressed: _toggleLive,
             ),
-            IconButton(
-              icon: Icon(
-                _voiceSettings.handsFree
-                    ? Icons.mic_rounded
-                    : Icons.mic_off_rounded,
-                color: _voiceSettings.handsFree
-                    ? Theme.of(context).colorScheme.primary
-                    : null,
-              ),
+            _heroIconButton(
+              icon: _voiceSettings.handsFree
+                  ? Icons.mic_rounded
+                  : Icons.mic_off_rounded,
+              color: _voiceSettings.handsFree
+                  ? Theme.of(context).colorScheme.primary
+                  : null,
               tooltip: _voiceSettings.handsFree
                   ? 'Hands-free ON — tap to mute'
                   : 'Hands-free OFF — tap to listen',
               onPressed: _toggleVoice,
             ),
-            IconButton(
-              icon: const Icon(Icons.picture_in_picture_alt_rounded),
+            _heroIconButton(
+              icon: Icons.picture_in_picture_alt_rounded,
               tooltip: 'Minimise to floating bubble',
               onPressed: _minimiseToBubble,
             ),
           ],
         ),
       ),
+    );
+  }
+
+  /// Small 36dp icon button for the hero header — a default IconButton is
+  /// 48dp and three of them plus the Online pill overflowed the card
+  /// by 81px on a 411dp-wide phone (RunCloud screenshot 24).
+  Widget _heroIconButton({
+    required IconData icon,
+    Color? color,
+    String? tooltip,
+    required VoidCallback onPressed,
+  }) {
+    return IconButton(
+      icon: Icon(icon, size: 20, color: color),
+      tooltip: tooltip,
+      onPressed: onPressed,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints.tightFor(width: 36, height: 36),
     );
   }
 

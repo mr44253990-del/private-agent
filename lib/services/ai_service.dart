@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -685,10 +686,15 @@ Answer questions, explain concepts, brainstorm, write emails/messages, and chat 
         cleanBaseUrl = cleanBaseUrl.replaceAll('/chat/completions', '');
       }
 
-      final response = await http.get(
-        Uri.parse('$cleanBaseUrl/models'),
-        headers: {'Authorization': 'Bearer $apiKey'},
-      );
+      // 15s cap: without a timeout a dead local server (10.0.2.2:1234
+      // with nothing listening) hangs onboarding validation for minutes
+      // and the user can never reach Home (RunCloud, 2026-11-30).
+      final response = await http
+          .get(
+            Uri.parse('$cleanBaseUrl/models'),
+            headers: {'Authorization': 'Bearer $apiKey'},
+          )
+          .timeout(const Duration(seconds: 15));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
