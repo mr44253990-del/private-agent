@@ -2909,7 +2909,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       onTap: onTap,
       borderRadius: BorderRadius.circular(16),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
         decoration: BoxDecoration(
           color: Colors.white.withOpacity(0.07),
           borderRadius: BorderRadius.circular(16),
@@ -2917,15 +2917,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         ),
         child: Row(
           children: [
-            Icon(icon, color: iconColor, size: 20),
-            const SizedBox(width: 10),
+            Icon(icon, color: iconColor, size: 18),
+            const SizedBox(width: 8),
             Expanded(
               child: Text(
                 label,
-                maxLines: 2,
+                // Phase 5 fix (RunCloud): the picture's "Open YouTube
+                // and search for cats" pill truncated to "YouTu…" at
+                // font 12 with maxLines 2. Smaller text + 3 lines
+                // shows the full label.
+                maxLines: 3,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
-                  fontSize: 12,
+                  fontSize: 11,
                   fontWeight: FontWeight.w600,
                   color: Colors.white,
                   height: 1.2,
