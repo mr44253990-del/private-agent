@@ -11,6 +11,8 @@ permissions:
 
 jobs:
   build:
+    # Tag-triggered universal + split builds (Phase 1 release flow).
+    if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -49,4 +51,44 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: rakib-assistant-android
+          path: dist/*
+
+  # Phase 2: small arm64-only release APK on manual dispatch (mirrors the
+  # Phase 1 release workflow: R8 + shrinkResources, release AOT). arm64
+  # only because the Piper native lib ships arm64-only. Debug-signed
+  # until a release keystore secret is configured (see docs/PHASE2_ISSUES.md).
+  release-arm64:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Resolve dependencies
+        run: flutter pub get
+
+      - name: Run tests
+        run: flutter test
+
+      - name: Build arm64-only release APK
+        run: |
+          flutter build apk --release --target-platform android-arm64
+          mkdir -p dist
+          cp build/app/outputs/flutter-apk/app-release.apk dist/rakib-assistant-v2-arm64-release.apk
+          cd dist
+          sha256sum *.apk > SHA256SUMS.txt
+          ls -la
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rakib-assistant-android-release-arm64
           path: dist/*

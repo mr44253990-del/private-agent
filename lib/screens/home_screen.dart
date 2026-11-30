@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config/app_themes.dart';
 import '../models/chat_message.dart';
@@ -10,6 +11,10 @@ import '../services/ai_service.dart';
 import '../services/action_handler.dart';
 import '../services/app_log.dart';
 import '../services/avatar_state_service.dart';
+import '../services/browser_service.dart';
+import '../services/chat_memory.dart';
+import '../services/live_settings.dart';
+import '../services/live_voice_controller.dart';
 import '../services/task_history_logger.dart';
 import '../services/voice_engine.dart';
 import '../widgets/assistant_avatar.dart';
@@ -17,6 +22,7 @@ import '../widgets/message_bubble.dart';
 import '../services/telegram_service.dart';
 import '../services/chat_history_service.dart';
 import '../services/notification_service.dart';
+import 'browser_screen.dart';
 import 'settings_screen.dart';
 import 'task_history_screen.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
@@ -48,8 +54,22 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   bool _isLoading = false;
   bool _isListening = false;
 
-  // Custom switch state: 'chat' or 'agent'
-  String _mode = 'chat';
+  // Phase 2: Agent-only home — there is no chat/agent toggle any more.
+  // The old 'chat' mode used a system prompt that forbade device
+  // actions, so in the default mode actions could never run.
+
+  // Phase 2: live voice + browser + speech bubbles.
+  LiveSettings _liveSettings = LiveSettings();
+  LiveVoiceController? _liveController;
+  bool _liveActive = false;
+  String _liveStatus = '';
+  String _livePartial = '';
+  final BrowserService _browser = BrowserService.instance;
+  String _lastUserSpeech = '';
+  String _lastAssistantSpeech = '';
+  static const _nativeChannel = MethodChannel(
+    'com.privateagent/accessibility',
+  );
 
   // Chat Session state tracking
   String _sessionId = DateTime.now().millisecondsSinceEpoch.toString();
@@ -111,9 +131,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     await _actionHandler.shizuku.checkAvailability();
     await _loadAvatarPrefs();
     await _loadRecentTasks();
+    _liveSettings = await LiveSettings.load();
+    await _browser.load();
     if (_voiceSettings.handsFree) {
       await _voiceEngine?.startHandsFree();
     }
+    // Phase 2 audit: _isListening was never set here, so the mic button
+    // showed "off" on launch even though hands-free was actually on.
+    _isListening = _voiceEngine?.isHandsFree ?? false;
 
     if (mounted) {
       setState(() {});
@@ -139,33 +164,71 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _recentTasks = history.reversed.take(3).toList();
   }
 
+  /// Phase 2 voice-persistence fix (Home side): Settings edits a
+  /// different VoiceSettings instance and saves to prefs; Home used to
+  /// keep its stale in-memory copy until the app restarted, so the old
+  /// voice came back. Reload + apply on every resume and after Settings
+  /// returns, together with avatar/theme/live settings.
+  Future<void> _reloadAllSettings() async {
+    final fresh = await VoiceSettings.load();
+    _voiceSettings = fresh;
+    await _voiceEngine?.applySettings(fresh);
+    _liveSettings = await LiveSettings.load();
+    await _loadAvatarPrefs();
+    await _browser.load();
+    if (mounted) setState(() {});
+  }
+
   /// Minimise to the floating avatar bubble (Phase 1 item (f)).
+  ///
+  /// Phase 2 fix: the old code only showed the overlay — it never
+  /// backgrounded the app, never asked for the permission when missing,
+  /// and had no error handling, so tapping minimise appeared to do
+  /// nothing. Now: request permission if needed, show the overlay, then
+  /// move this task to the background so the bubble is actually visible.
   Future<void> _minimiseToBubble() async {
-    if (!await FlutterOverlayWindow.isPermissionGranted()) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Allow "Display over other apps" in Settings to use the floating bubble.',
-            ),
-          ),
+    try {
+      if (!await FlutterOverlayWindow.isPermissionGranted()) {
+        final granted = await FlutterOverlayWindow.requestPermission();
+        if (granted != true) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text(
+                  'Allow "Display over other apps" in Settings to use the floating bubble.',
+                ),
+              ),
+            );
+          }
+          return;
+        }
+      }
+      if (!await FlutterOverlayWindow.isActive()) {
+        await FlutterOverlayWindow.showOverlay(
+          enableDrag: true,
+          overlayTitle: 'Rakib Assistant',
+          overlayContent: 'Floating Assistant',
+          flag: OverlayFlag.focusPointer,
+          alignment: OverlayAlignment.centerRight,
+          visibility: NotificationVisibility.visibilitySecret,
+          positionGravity: PositionGravity.auto,
+          startPosition: const OverlayPosition(0, 200),
+          width: 72,
+          height: 72,
         );
       }
-      return;
-    }
-    if (!await FlutterOverlayWindow.isActive()) {
-      await FlutterOverlayWindow.showOverlay(
-        enableDrag: true,
-        overlayTitle: 'Rakib Assistant',
-        overlayContent: 'Floating Assistant',
-        flag: OverlayFlag.focusPointer,
-        alignment: OverlayAlignment.centerRight,
-        visibility: NotificationVisibility.visibilitySecret,
-        positionGravity: PositionGravity.auto,
-        startPosition: const OverlayPosition(0, 200),
-        width: 72,
-        height: 72,
-      );
+      // Background the app so the bubble shows on top of other apps.
+      try {
+        await _nativeChannel.invokeMethod('moveTaskToBack');
+      } catch (_) {
+        // Overlay is up; backgrounding is best-effort on some devices.
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not show the floating bubble: $e')),
+        );
+      }
     }
   }
 
@@ -196,7 +259,34 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Future<void> _sendMessage(String text) async {
     if (text.trim().isEmpty) return;
 
-    final userMessage = ChatMessage(role: 'user', content: text.trim());
+    final clean = text.trim();
+    // Phase 2 memory: "মনে রাখো …" / "remember …" saves a fact instead
+    // of going to the LLM.
+    if (ChatMemory.isRememberRequest(clean)) {
+      await ChatMemory.instance.remember(clean, chatId: _sessionId);
+      setState(() {
+        _messages.add(ChatMessage(role: 'user', content: clean));
+        _messages.add(
+          const ChatMessage(
+            role: 'assistant',
+            content: 'মনে রাখলাম। ✓',
+          ),
+        );
+        _lastUserSpeech = clean;
+        _lastAssistantSpeech = 'মনে রাখলাম। ✓';
+      });
+      await _saveSession();
+      _scrollToBottom();
+      return;
+    }
+    // Phase 2: token-efficient memory — only the top relevant facts.
+    _aiService.extraSystemContext = await ChatMemory.instance.contextBlock(
+      clean,
+      chatId: _sessionId,
+    );
+
+    setState(() => _lastUserSpeech = clean);
+    final userMessage = ChatMessage(role: 'user', content: clean);
     setState(() {
       _messages.add(userMessage);
       _isLoading = true;
@@ -214,7 +304,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final assistantIndex = _messages.length - 1;
 
     try {
-      final isAgent = _mode == 'agent';
+      final isAgent = true; // Phase 2: Agent-only home.
       AvatarStateService.instance.set(
         AvatarState.thinking,
         status: 'Thinking…',
@@ -265,6 +355,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
       await ttsController.close();
       await _saveSession();
+      if (mounted) {
+        setState(() => _lastAssistantSpeech = accumulated.trim());
+      }
+      // Phase 2: the browser may have changed while the action ran.
+      await _browser.load();
 
       // Check if it's an action
       final action = _aiService.parseAction(accumulated);
@@ -427,6 +522,85 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     });
   }
 
+  /// Start / stop a live-voice session with the provider chosen in
+  /// Settings > Voice & Live. Honest status: if the provider is not
+  /// configured the session never pretends to be live — the error is
+  /// shown instead.
+  Future<void> _toggleLive() async {
+    if (_liveActive) {
+      await _liveController?.stop();
+      setState(() {
+        _liveActive = false;
+        _liveStatus = 'Live stopped.';
+        _livePartial = '';
+      });
+      return;
+    }
+    final controller = LiveVoiceController(
+      settings: _liveSettings,
+      actionHandler: _actionHandler,
+      aiService: _aiService,
+    );
+    controller.onTranscript = (text, isFinal, isUser) {
+      if (!mounted) return;
+      setState(() {
+        if (isUser) {
+          if (text.isNotEmpty) _lastUserSpeech = text;
+        } else {
+          _livePartial = isFinal ? '' : text;
+          if (isFinal && text.isNotEmpty) _lastAssistantSpeech = text;
+        }
+      });
+    };
+    controller.onRelayText = (text) {
+      if (!mounted) return;
+      setState(() {
+        _lastAssistantSpeech = text;
+        _messages.add(ChatMessage(role: 'assistant', content: text));
+      });
+      _scrollToBottom();
+    };
+    controller.onRelayAction = (name, result) {
+      if (!mounted) return;
+      setState(() {
+        _messages.add(
+          ChatMessage(
+            role: 'assistant',
+            content: 'Live action $name: $result',
+          ),
+        );
+      });
+      _scrollToBottom();
+    };
+    controller.onStatus = (m) {
+      if (mounted) setState(() => _liveStatus = m);
+    };
+    controller.onError = (m) {
+      if (mounted) {
+        setState(() => _liveStatus = m);
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(m)));
+      }
+    };
+    _liveController = controller;
+    setState(() => _liveStatus = 'Connecting…');
+    try {
+      await controller.start();
+      if (mounted) setState(() => _liveActive = true);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _liveActive = false;
+          _liveStatus = e.toString().replaceFirst('Exception: ', '');
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(_liveStatus)),
+        );
+      }
+    }
+  }
+
   /// Mic button is now a hands-free mute/unmute toggle (Phase 1 item (e)):
   /// the mic stays open between turns while hands-free is on.
   Future<void> _toggleVoice() async {
@@ -492,6 +666,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       _startOverlayHistorySync();
       unawaited(_handleAppForegrounded());
+      // Phase 2: pick up any voice/theme/live change made in Settings.
+      unawaited(_reloadAllSettings());
     } else {
       _overlayHistoryTimer?.cancel();
       _updateOverlayState();
@@ -662,7 +838,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 ),
               );
               await _actionHandler.shizuku.checkAvailability();
-              if (mounted) setState(() {});
+              // Phase 2: pick up voice/theme/live changes from Settings.
+              await _reloadAllSettings();
             },
           ),
         ],
@@ -685,12 +862,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               // Hero: avatar + live status + quick actions (Phase 1 item (b))
               _buildHeroHeader(isDark),
 
+              // Glowing Agent pill + relay/live status (Phase 2)
+              _buildModeSelector(isDark),
+
+              // Centre stage: big avatar, user speech above, assistant
+              // voice bubble below (Phase 2 design reference)
+              _buildAvatarStage(isDark),
+
+              // Browser preview — only while the agent works in it
+              _buildBrowserPreviewCard(isDark),
+
               // Live task plan (Phase 1 item (g))
               if (_currentPlan != null && _isLoading)
                 _buildPlanCard(isDark),
-
-              // Pill selector switcher
-              _buildModeSelector(isDark),
 
               // API key warning banner
               if (!_aiService.isConfigured)
@@ -837,73 +1021,132 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
+  /// Jarvis-style profile card (Phase 2 design reference):
+  /// avatar + "Rakib Assistant — Always with you…" + Online pill,
+  /// plus hands-free mic, Live voice and minimise-to-bubble buttons.
   Widget _buildHeroHeader(bool isDark) {
     final svc = AvatarStateService.instance;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          child: Row(
-            children: [
-              LiveAssistantAvatar(
-                size: 56,
-                style: _avatarStyle,
-                accent: _avatarAccent,
-                customImagePath: _avatarCustomImage,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Rakib Assistant',
-                      style: TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    ValueListenableBuilder<String>(
-                      valueListenable: svc.statusText,
-                      builder: (_, status, __) => Text(
-                        status.isEmpty
-                            ? (_voiceSettings.handsFree
-                                  ? 'Listening… hands-free is on'
-                                  : 'Ready — tap the mic to talk')
-                            : status,
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: isDark
+                ? [const Color(0xFF1B1533), const Color(0xFF241B4D)]
+                : [const Color(0xFFF3EFFF), const Color(0xFFE9E4FF)],
+          ),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: const Color(0xFF7C3AED).withOpacity(0.35),
+          ),
+        ),
+        child: Row(
+          children: [
+            LiveAssistantAvatar(
+              size: 56,
+              style: _avatarStyle,
+              accent: _avatarAccent,
+              customImagePath: _avatarCustomImage,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Text(
+                        'Rakib Assistant',
                         style: TextStyle(
-                          fontSize: 12.5,
-                          color: isDark
-                              ? const Color(0xFF94A3B8)
-                              : const Color(0xFF64748B),
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
                         ),
                       ),
+                      const SizedBox(width: 4),
+                      const Icon(
+                        Icons.verified_rounded,
+                        size: 18,
+                        color: Colors.blueAccent,
+                      ),
+                    ],
+                  ),
+                  ValueListenableBuilder<String>(
+                    valueListenable: svc.statusText,
+                    builder: (_, status, __) => Text(
+                      status.isEmpty
+                          ? (_voiceSettings.handsFree
+                                ? 'Always with you… 💜 Listening'
+                                : 'Always with you… 💜')
+                          : status,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: isDark
+                            ? const Color(0xFF94A3B8)
+                            : const Color(0xFF64748B),
+                      ),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-              IconButton(
-                icon: Icon(
-                  _voiceSettings.handsFree
-                      ? Icons.mic_rounded
-                      : Icons.mic_off_rounded,
-                  color: _voiceSettings.handsFree
-                      ? Theme.of(context).colorScheme.primary
-                      : null,
-                ),
-                tooltip: _voiceSettings.handsFree
-                    ? 'Hands-free ON — tap to mute'
-                    : 'Hands-free OFF — tap to listen',
-                onPressed: _toggleVoice,
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 10,
+                vertical: 5,
               ),
-              IconButton(
-                icon: const Icon(Icons.picture_in_picture_alt_rounded),
-                tooltip: 'Minimise to floating bubble',
-                onPressed: _minimiseToBubble,
+              decoration: BoxDecoration(
+                color: Colors.green.withOpacity(0.15),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: Colors.green.withOpacity(0.4)),
               ),
-            ],
-          ),
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CircleAvatar(radius: 4, backgroundColor: Colors.green),
+                  SizedBox(width: 6),
+                  Text(
+                    'Online',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            IconButton(
+              icon: Icon(
+                _liveActive
+                    ? Icons.graphic_eq_rounded
+                    : Icons.record_voice_over_rounded,
+                color: _liveActive ? Colors.redAccent : null,
+              ),
+              tooltip: _liveActive
+                  ? 'Stop live voice'
+                  : 'Start live voice (Gemini Live / provider in Settings)',
+              onPressed: _toggleLive,
+            ),
+            IconButton(
+              icon: Icon(
+                _voiceSettings.handsFree
+                    ? Icons.mic_rounded
+                    : Icons.mic_off_rounded,
+                color: _voiceSettings.handsFree
+                    ? Theme.of(context).colorScheme.primary
+                    : null,
+              ),
+              tooltip: _voiceSettings.handsFree
+                  ? 'Hands-free ON — tap to mute'
+                  : 'Hands-free OFF — tap to listen',
+              onPressed: _toggleVoice,
+            ),
+            IconButton(
+              icon: const Icon(Icons.picture_in_picture_alt_rounded),
+              tooltip: 'Minimise to floating bubble',
+              onPressed: _minimiseToBubble,
+            ),
+          ],
         ),
       ),
     );
@@ -1294,101 +1537,453 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
+  /// Glowing "Agent" pill (Phase 2 design reference). Agent-only home —
+  /// the old Chat/Agent toggle is gone. The relay-mode indicator lives
+  /// here so the mode is always visible.
   Widget _buildModeSelector(bool isDark) {
-    final activeBg = isDark ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0);
-
-    return Center(
-      child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 12),
-        padding: const EdgeInsets.all(4),
-        decoration: BoxDecoration(
-          color: activeBg,
-          borderRadius: BorderRadius.circular(30),
-          border: Border.all(
-            color: Theme.of(context).colorScheme.onSurface.withOpacity(0.06),
+    return Column(
+      children: [
+        Center(
+          child: Container(
+            margin: const EdgeInsets.symmetric(vertical: 6),
+            padding: const EdgeInsets.symmetric(
+              horizontal: 28,
+              vertical: 10,
+            ),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                colors: [Color(0xFF7C3AED), Color(0xFFA855F7)],
+              ),
+              borderRadius: BorderRadius.circular(30),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0xFF7C3AED).withOpacity(0.55),
+                  blurRadius: 18,
+                  offset: const Offset(0, 4),
+                ),
+              ],
+            ),
+            child: const Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.smart_toy_outlined,
+                  color: Colors.white,
+                  size: 20,
+                ),
+                SizedBox(width: 10),
+                Text(
+                  'Agent',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 17,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _buildModeButton(
-              'chat',
-              'Chat',
-              Icons.chat_bubble_outline_rounded,
-              isDark,
+        if (_liveSettings.relayMode)
+          Container(
+            margin: const EdgeInsets.only(bottom: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            decoration: BoxDecoration(
+              color: Colors.amber.withOpacity(0.15),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: Colors.amber.withOpacity(0.4)),
             ),
-            _buildModeButton(
-              'agent',
-              'Agent',
-              Icons.smart_toy_outlined,
-              isDark,
+            child: const Text(
+              'Relay mode ON — the live model decides, the assistant executes',
+              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
             ),
-          ],
-        ),
+          ),
+        if (_liveActive || _liveStatus.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Text(
+              _liveActive
+                  ? '● Live: ${_liveSettings.provider.shortLabel} — ${_liveStatus.isEmpty ? 'listening…' : _liveStatus}'
+                  : _liveStatus,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: _liveActive ? Colors.green : null,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  /// Centre stage (Phase 2 design reference): big animated avatar with
+  /// floating app icons around it, the user's last speech ABOVE it and
+  /// the assistant's voice bubble BELOW it.
+  Widget _buildAvatarStage(bool isDark) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+      child: Column(
+        children: [
+          if (_lastUserSpeech.isNotEmpty)
+            Align(
+              alignment: Alignment.centerRight,
+              child: Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 9,
+                ),
+                decoration: BoxDecoration(
+                  color: isDark
+                      ? const Color(0xFF1E293B)
+                      : const Color(0xFFF1F5F9),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(
+                    color: const Color(0xFF7C3AED).withOpacity(0.25),
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.person_rounded,
+                      size: 16,
+                      color: Color(0xFF7C3AED),
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        'You: $_lastUserSpeech',
+                        style: const TextStyle(fontSize: 13.5),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          SizedBox(
+            height: 190,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                LiveAssistantAvatar(
+                  size: 150,
+                  style: _avatarStyle,
+                  accent: _avatarAccent,
+                  customImagePath: _avatarCustomImage,
+                ),
+                Positioned(
+                  left: 8,
+                  top: 12,
+                  child: _floatingAppIcon(
+                    Icons.public_rounded,
+                    Colors.blueAccent,
+                    'Browser',
+                    () async {
+                      await _browser.load();
+                      if (mounted) {
+                        await Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const BrowserScreen(),
+                          ),
+                        );
+                        await _browser.load();
+                        if (mounted) setState(() {});
+                      }
+                    },
+                  ),
+                ),
+                Positioned(
+                  right: 8,
+                  top: 20,
+                  child: _floatingAppIcon(
+                    Icons.play_circle_fill_rounded,
+                    Colors.redAccent,
+                    'YouTube',
+                    () => _sendMessage('Open YouTube'),
+                  ),
+                ),
+                Positioned(
+                  left: 24,
+                  bottom: 8,
+                  child: _floatingAppIcon(
+                    Icons.search_rounded,
+                    Colors.indigoAccent,
+                    'Search',
+                    () => _sendMessage('Open Google in the browser'),
+                  ),
+                ),
+                Positioned(
+                  right: 24,
+                  bottom: 14,
+                  child: _floatingAppIcon(
+                    Icons.contacts_rounded,
+                    Colors.teal,
+                    'Contacts',
+                    () => _sendMessage('Show my contacts'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (_lastAssistantSpeech.isNotEmpty || _livePartial.isNotEmpty)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(top: 6),
+              padding: const EdgeInsets.symmetric(
+                horizontal: 16,
+                vertical: 12,
+              ),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: isDark
+                      ? [const Color(0xFF241B4D), const Color(0xFF1B1533)]
+                      : [const Color(0xFFF3EFFF), const Color(0xFFEDE9FE)],
+                ),
+                borderRadius: BorderRadius.circular(22),
+                border: Border.all(
+                  color: const Color(0xFF7C3AED).withOpacity(0.45),
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: const Color(0xFF7C3AED).withOpacity(0.25),
+                    blurRadius: 16,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.graphic_eq_rounded,
+                    color: Color(0xFFA855F7),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      _livePartial.isNotEmpty
+                          ? _livePartial
+                          : _lastAssistantSpeech,
+                      style: const TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
       ),
     );
   }
 
-  Widget _buildModeButton(
-    String modeId,
-    String label,
+  Widget _floatingAppIcon(
     IconData icon,
-    bool isDark,
+    Color color,
+    String label,
+    VoidCallback onTap,
   ) {
-    final isSelected = _mode == modeId;
-
     return GestureDetector(
-      onTap: () {
-        setState(() {
-          _mode = modeId;
-        });
-      },
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 300),
-        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(26),
-          color: isSelected
-              ? Theme.of(context).colorScheme.primary
-              : Colors.transparent,
-          boxShadow: isSelected
-              ? [
-                  BoxShadow(
-                    color: Theme.of(
-                      context,
-                    ).colorScheme.primary.withOpacity(0.20),
-                    blurRadius: 10,
-                    offset: const Offset(0, 4),
-                  ),
-                ]
-              : null,
+          color: color.withOpacity(0.15),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: color.withOpacity(0.5)),
         ),
-        child: Row(
-          children: [
-            Icon(
-              icon,
-              size: 15,
-              color: isSelected
-                  ? Colors.white
-                  : (isDark
-                        ? const Color(0xFF94A3B8)
-                        : const Color(0xFF475569)),
-            ),
-            const SizedBox(width: 8),
-            Text(
-              label,
-              style: TextStyle(
-                color: isSelected
-                    ? Colors.white
-                    : (isDark
-                          ? const Color(0xFF94A3B8)
-                          : const Color(0xFF475569)),
-                fontWeight: FontWeight.bold,
-                fontSize: 13,
+        child: Icon(icon, color: color, size: 22),
+      ),
+    );
+  }
+
+  /// Web Browser Preview card — shown ONLY while the agent works in the
+  /// browser (Phase 2 design reference). Hidden otherwise.
+  Widget _buildBrowserPreviewCard(bool isDark) {
+    return StreamBuilder<void>(
+      stream: _browser.changes.stream,
+      builder: (context, _) {
+        if (!_browser.agentActive || _browser.activeTab == null) {
+          return const SizedBox.shrink();
+        }
+        final tab = _browser.activeTab!;
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 2),
+          child: GestureDetector(
+            onTap: () async {
+              await Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const BrowserScreen()),
+              );
+              await _browser.load();
+              if (mounted) setState(() {});
+            },
+            child: Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: isDark
+                    ? const Color(0xFF151129)
+                    : const Color(0xFFF8F7FF),
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(
+                  color: const Color(0xFF7C3AED).withOpacity(0.4),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.public_rounded,
+                        color: Color(0xFF7C3AED),
+                      ),
+                      const SizedBox(width: 8),
+                      const Text(
+                        'Web Browser Preview',
+                        style: TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                      const Spacer(),
+                      Text(
+                        'Active Tab: ${_browser.activeIndex + 1}/${_browser.tabCount}',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close_rounded, size: 18),
+                        tooltip: 'Hide preview (browser keeps running)',
+                        onPressed: () async {
+                          await _browser.setAgentActive(false);
+                          if (mounted) setState(() {});
+                        },
+                      ),
+                    ],
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? const Color(0xFF0F0C22)
+                          : Colors.white,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: isDark
+                            ? const Color(0xFF334155)
+                            : const Color(0xFFE2E8F0),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.lock_rounded,
+                          size: 14,
+                          color: Colors.green,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            tab.url,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12.5),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      _previewButton('Previous', Icons.arrow_back_rounded,
+                          () async {
+                        await _browser.previousTab();
+                        if (mounted) setState(() {});
+                      }),
+                      const SizedBox(width: 6),
+                      _previewButton('Next', Icons.arrow_forward_rounded,
+                          () async {
+                        await _browser.nextTab();
+                        if (mounted) setState(() {});
+                      }),
+                      const SizedBox(width: 6),
+                      _previewButton('New Tab', Icons.add_rounded, () async {
+                        await _browser.newTab();
+                        if (mounted) setState(() {});
+                      }),
+                      const Spacer(),
+                      FilledButton.icon(
+                        onPressed: () async {
+                          await _browser.requestTakeover();
+                          if (mounted) {
+                            setState(() {});
+                            await Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => const BrowserScreen(),
+                              ),
+                            );
+                          }
+                        },
+                        icon: const Icon(Icons.pan_tool_rounded, size: 16),
+                        label: const Text('Take over'),
+                      ),
+                    ],
+                  ),
+                  if (_browser.agentStatus.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 7,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.green.withOpacity(0.12),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.check_circle_rounded,
+                            size: 16,
+                            color: Colors.green,
+                          ),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              _browser.agentStatus,
+                              style: const TextStyle(fontSize: 12.5),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
-          ],
-        ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _previewButton(
+    String label,
+    IconData icon,
+    VoidCallback onPressed,
+  ) {
+    return OutlinedButton.icon(
+      onPressed: onPressed,
+      icon: Icon(icon, size: 16),
+      label: Text(label, style: const TextStyle(fontSize: 12)),
+      style: OutlinedButton.styleFrom(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
+        minimumSize: const Size(0, 34),
       ),
     );
   }
@@ -1406,19 +2001,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       timeGreeting = 'Hello.';
     }
 
-    final suggestions = _mode == 'chat'
-        ? [
-            'Write a professional email',
-            'Explain quantum computing simply',
-            'Brainstorm mobile app ideas',
-            'Write a poem about robots',
-          ]
-        : [
-            'Open YouTube and search for cats',
-            'Call Mom',
-            'Set volume to 80%',
-            'What\'s on my screen?',
-          ];
+    final suggestions = [
+      'Open YouTube and search for cats',
+      'Call Mom',
+      'Set volume to 80%',
+      'What\'s on my screen?',
+    ];
 
     return SingleChildScrollView(
       physics: const BouncingScrollPhysics(),

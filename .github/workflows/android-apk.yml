@@ -10,6 +10,7 @@ on:
     branches:
       - "feature/rakib-assistant-v1"
       - "feature/rakib-assistant-v1-crashfix"
+      - "feature/rakib-assistant-v2"
 
 permissions:
   contents: read

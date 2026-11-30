@@ -9,6 +9,9 @@ import '../main.dart';
 import '../services/ai_service.dart';
 import '../services/app_log.dart';
 import '../services/avatar_state_service.dart';
+import '../services/browser_service.dart';
+import '../services/live_settings.dart';
+import '../services/live_voice_controller.dart';
 import '../services/secure_settings_service.dart';
 import '../services/shizuku_service.dart';
 import '../services/screen_automation_service.dart';
@@ -16,6 +19,7 @@ import '../services/telegram_service.dart';
 import '../services/voice_engine.dart';
 import '../services/voice_model_manager.dart';
 import '../widgets/assistant_avatar.dart';
+import 'browser_screen.dart';
 import 'task_history_screen.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
@@ -57,6 +61,16 @@ class _SettingsScreenState extends State<SettingsScreen>
 
   // Phase 1: voice, avatar, theme, Telegram hardening (all auto-saved).
   VoiceSettings _voiceSettings = VoiceSettings();
+  // Phase 2: live voice, relay mode, system prompt, browser.
+  LiveSettings _liveSettings = LiveSettings();
+  late TextEditingController _googleLiveKeyController;
+  late TextEditingController _openAiKeyController;
+  late TextEditingController _elevenLabsAgentController;
+  late TextEditingController _elevenLabsVoiceController;
+  late TextEditingController _systemPromptController;
+  String _liveStatus = '';
+  bool _liveTesting = false;
+  List<String> _systemTtsVoices = [];
   late TextEditingController _telegramAllowlistController;
   late TextEditingController _groqKeyController;
   late TextEditingController _deepgramKeyController;
@@ -104,6 +118,11 @@ class _SettingsScreenState extends State<SettingsScreen>
     _elevenLabsKeyController = TextEditingController();
     _cartesiaKeyController = TextEditingController();
     _cartesiaVoiceController = TextEditingController();
+    _googleLiveKeyController = TextEditingController();
+    _openAiKeyController = TextEditingController();
+    _elevenLabsAgentController = TextEditingController();
+    _elevenLabsVoiceController = TextEditingController();
+    _systemPromptController = TextEditingController();
     _loadPhase1Prefs();
 
     // Auto-save listeners
@@ -119,6 +138,11 @@ class _SettingsScreenState extends State<SettingsScreen>
     _elevenLabsKeyController.addListener(_autoSave);
     _cartesiaKeyController.addListener(_autoSave);
     _cartesiaVoiceController.addListener(_autoSave);
+    _googleLiveKeyController.addListener(_autoSave);
+    _openAiKeyController.addListener(_autoSave);
+    _elevenLabsAgentController.addListener(_autoSave);
+    _elevenLabsVoiceController.addListener(_autoSave);
+    _systemPromptController.addListener(_autoSave);
 
     _checkPermissions();
     _checkOverlayStatus();
@@ -173,6 +197,25 @@ class _SettingsScreenState extends State<SettingsScreen>
         ) ??
         '';
     _cartesiaVoiceController.text = _voiceSettings.cartesiaVoiceId;
+    _elevenLabsVoiceController.text = _voiceSettings.elevenLabsVoiceId;
+    // Phase 2: live settings + system prompt + system TTS voices.
+    _liveSettings = await LiveSettings.load();
+    _systemPromptController.text = _liveSettings.systemPrompt;
+    _googleLiveKeyController.text =
+        await SecureSettingsService.read(
+          SecureSettingsService.googleLiveApiKeyKey,
+        ) ??
+        '';
+    _openAiKeyController.text =
+        await SecureSettingsService.read(SecureSettingsService.openAiApiKeyKey) ??
+        '';
+    _elevenLabsAgentController.text =
+        await SecureSettingsService.read(
+          SecureSettingsService.elevenLabsAgentIdKey,
+        ) ??
+        '';
+    _liveStatus = await _liveSettings.configurationStatus();
+    _systemTtsVoices = await SystemTtsEngine.fetchVoiceNames();
     if (mounted) setState(() {});
   }
 
@@ -191,6 +234,11 @@ class _SettingsScreenState extends State<SettingsScreen>
     _elevenLabsKeyController.removeListener(_autoSave);
     _cartesiaKeyController.removeListener(_autoSave);
     _cartesiaVoiceController.removeListener(_autoSave);
+    _googleLiveKeyController.removeListener(_autoSave);
+    _openAiKeyController.removeListener(_autoSave);
+    _elevenLabsAgentController.removeListener(_autoSave);
+    _elevenLabsVoiceController.removeListener(_autoSave);
+    _systemPromptController.removeListener(_autoSave);
     _apiKeyController.dispose();
     _baseUrlController.dispose();
     _modelController.dispose();
@@ -203,6 +251,11 @@ class _SettingsScreenState extends State<SettingsScreen>
     _elevenLabsKeyController.dispose();
     _cartesiaKeyController.dispose();
     _cartesiaVoiceController.dispose();
+    _googleLiveKeyController.dispose();
+    _openAiKeyController.dispose();
+    _elevenLabsAgentController.dispose();
+    _elevenLabsVoiceController.dispose();
+    _systemPromptController.dispose();
     super.dispose();
   }
 
@@ -257,7 +310,36 @@ class _SettingsScreenState extends State<SettingsScreen>
 
     // Phase 1 fields — every control on this screen auto-saves (K-1).
     _voiceSettings.cartesiaVoiceId = _cartesiaVoiceController.text.trim();
+    _voiceSettings.elevenLabsVoiceId =
+        _elevenLabsVoiceController.text.trim();
     unawaited(_voiceSettings.save());
+    // Phase 2: live settings + keys + system prompt auto-save too.
+    _liveSettings.systemPrompt = _systemPromptController.text;
+    unawaited(_liveSettings.save());
+    unawaited(
+      widget.aiService.saveSystemPrompt(
+        _systemPromptController.text,
+        _liveSettings.useCustomSystemPrompt,
+      ),
+    );
+    unawaited(
+      SecureSettingsService.write(
+        SecureSettingsService.googleLiveApiKeyKey,
+        _googleLiveKeyController.text.trim(),
+      ),
+    );
+    unawaited(
+      SecureSettingsService.write(
+        SecureSettingsService.openAiApiKeyKey,
+        _openAiKeyController.text.trim(),
+      ),
+    );
+    unawaited(
+      SecureSettingsService.write(
+        SecureSettingsService.elevenLabsAgentIdKey,
+        _elevenLabsAgentController.text.trim(),
+      ),
+    );
     unawaited(
       SecureSettingsService.write(
         SecureSettingsService.groqApiKeyKey,
@@ -464,6 +546,28 @@ class _SettingsScreenState extends State<SettingsScreen>
     );
   }
 
+  /// Phase 2: menu-style grouped Settings — one header per group.
+  Widget _buildSectionHeader(String title) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 8, bottom: 12),
+      child: Row(
+        children: [
+          Text(
+            title.toUpperCase(),
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 1.5,
+              color: Theme.of(context).colorScheme.primary,
+            ),
+          ),
+          const SizedBox(width: 8),
+          const Expanded(child: Divider(height: 1)),
+        ],
+      ),
+    );
+  }
+
   Widget _buildSettingsCard({
     required IconData icon,
     required String title,
@@ -591,6 +695,7 @@ class _SettingsScreenState extends State<SettingsScreen>
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 40),
         children: [
+          _buildSectionHeader('Avatar & Theme'),
           // 1. Appearance Card
           _buildSettingsCard(
             icon: Icons.palette_outlined,
@@ -843,6 +948,7 @@ class _SettingsScreenState extends State<SettingsScreen>
             ],
           ),
 
+          _buildSectionHeader('Voice & Live'),
           // 1d. Voice — hands-free engine (Phase 1 item (e)).
           _buildSettingsCard(
             icon: Icons.record_voice_over_outlined,
@@ -898,6 +1004,50 @@ class _SettingsScreenState extends State<SettingsScreen>
                   setState(() => _voiceSettings.ttsEngine = val);
                   _autoSave();
                 },
+              ),
+              const SizedBox(height: 12),
+              // Phase 2: system TTS voice picker. This field did not exist
+              // before — there was no way to choose a system voice, and the
+              // engine never called setVoice, so voice changes could not
+              // persist. The choice is saved in VoiceSettings and applied
+              // on every speak.
+              DropdownButtonFormField<String>(
+                value: _voiceSettings.systemTtsVoiceName.isEmpty
+                    ? null
+                    : (_systemTtsVoices.contains(
+                          _voiceSettings.systemTtsVoiceName,
+                        )
+                        ? _voiceSettings.systemTtsVoiceName
+                        : null),
+                decoration: _buildInputDecoration(
+                  labelText: 'System voice',
+                  hintText: 'Device default voice',
+                  prefixIcon: const Icon(Icons.person_voice_rounded, size: 18),
+                ),
+                items: [
+                  const DropdownMenuItem(
+                    value: null,
+                    child: Text('Device default voice'),
+                  ),
+                  ..._systemTtsVoices.map(
+                    (v) => DropdownMenuItem(value: v, child: Text(v)),
+                  ),
+                ],
+                onChanged: (val) {
+                  setState(
+                    () => _voiceSettings.systemTtsVoiceName = val ?? '',
+                  );
+                  _autoSave();
+                },
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _elevenLabsVoiceController,
+                decoration: _buildInputDecoration(
+                  labelText: 'ElevenLabs voice id',
+                  hintText: 'e.g. 21m00Tcm4TlvDq8ikWAM (Rachel)',
+                  prefixIcon: const Icon(Icons.person_rounded, size: 18),
+                ),
               ),
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(
@@ -1040,6 +1190,318 @@ class _SettingsScreenState extends State<SettingsScreen>
             ],
           ),
 
+          // 1e. Live Voice (Phase 2) — Gemini Live + other live providers.
+          _buildSettingsCard(
+            icon: Icons.graphic_eq_rounded,
+            title: 'Live Voice',
+            subtitle: 'Real-time speech-to-speech: Gemini Live, OpenAI Realtime, Deepgram, ElevenLabs',
+            isDark: isDark,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: _liveStatus.startsWith('Configured')
+                      ? Colors.green.withOpacity(0.12)
+                      : Colors.orange.withOpacity(0.12),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      _liveStatus.startsWith('Configured')
+                          ? Icons.check_circle_rounded
+                          : Icons.info_rounded,
+                      color: _liveStatus.startsWith('Configured')
+                          ? Colors.green
+                          : Colors.orange,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _liveStatus.isEmpty
+                            ? 'Loading status…'
+                            : _liveStatus,
+                        style: const TextStyle(fontSize: 12.5),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<LiveProviderId>(
+                value: _liveSettings.provider,
+                decoration: _buildInputDecoration(
+                  labelText: 'Live provider',
+                  hintText: 'Choose a live-voice provider',
+                  prefixIcon: const Icon(Icons.cell_tower_rounded, size: 18),
+                ),
+                items: LiveProviderId.values
+                    .map(
+                      (p) => DropdownMenuItem(value: p, child: Text(p.label)),
+                    )
+                    .toList(),
+                onChanged: (val) async {
+                  if (val == null) return;
+                  setState(() => _liveSettings.provider = val);
+                  _autoSave();
+                  _liveStatus = await _liveSettings.configurationStatus();
+                  if (mounted) setState(() {});
+                },
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                value: LiveCatalog.models[_liveSettings.provider]!.contains(
+                  _liveSettings.model,
+                )
+                    ? _liveSettings.model
+                    : null,
+                decoration: _buildInputDecoration(
+                  labelText: 'Live model',
+                  hintText: 'Choose a model',
+                  prefixIcon: const Icon(Icons.smart_toy_rounded, size: 18),
+                ),
+                items: LiveCatalog.models[_liveSettings.provider]!
+                    .map(
+                      (m) => DropdownMenuItem(value: m, child: Text(m)),
+                    )
+                    .toList(),
+                onChanged: (val) {
+                  if (val == null) return;
+                  setState(
+                    () => _liveSettings.models[_liveSettings.provider] = val,
+                  );
+                  _autoSave();
+                },
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                value: LiveCatalog.voices[_liveSettings.provider]!.contains(
+                  _liveSettings.voice,
+                )
+                    ? _liveSettings.voice
+                    : null,
+                decoration: _buildInputDecoration(
+                  labelText: 'Live voice',
+                  hintText: 'Choose a voice',
+                  prefixIcon: const Icon(Icons.record_voice_over_rounded, size: 18),
+                ),
+                items: LiveCatalog.voices[_liveSettings.provider]!
+                    .map(
+                      (v) => DropdownMenuItem(value: v, child: Text(v)),
+                    )
+                    .toList(),
+                onChanged: (val) {
+                  if (val == null) return;
+                  setState(
+                    () => _liveSettings.voices[_liveSettings.provider] = val,
+                  );
+                  _autoSave();
+                },
+              ),
+              const SizedBox(height: 12),
+              if (_liveSettings.provider == LiveProviderId.google)
+                TextField(
+                  controller: _googleLiveKeyController,
+                  decoration: _buildInputDecoration(
+                    labelText: 'Google AI Studio API key (Gemini Live)',
+                    hintText: 'AIza…',
+                    prefixIcon: const Icon(Icons.key_rounded, size: 18),
+                  ),
+                  obscureText: true,
+                ),
+              if (_liveSettings.provider == LiveProviderId.openAi)
+                TextField(
+                  controller: _openAiKeyController,
+                  decoration: _buildInputDecoration(
+                    labelText: 'OpenAI API key (Realtime)',
+                    hintText: 'sk-…',
+                    prefixIcon: const Icon(Icons.key_rounded, size: 18),
+                  ),
+                  obscureText: true,
+                ),
+              if (_liveSettings.provider == LiveProviderId.deepgram)
+                const Text(
+                  'Deepgram key is the "Deepgram API key (STT)" field in the Voice card above — the Voice Agent uses the same key.',
+                  style: TextStyle(fontSize: 12),
+                ),
+              if (_liveSettings.provider == LiveProviderId.elevenLabs) ...[
+                TextField(
+                  controller: _elevenLabsAgentController,
+                  decoration: _buildInputDecoration(
+                    labelText: 'ElevenLabs Conversational AI agent ID',
+                    hintText: 'agent_…',
+                    prefixIcon: const Icon(Icons.badge_rounded, size: 18),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'ElevenLabs API key is the "ElevenLabs API key (TTS)" field in the Voice card above — it is used only to get a signed URL.',
+                  style: TextStyle(fontSize: 12),
+                ),
+              ],
+              const SizedBox(height: 12),
+              FilledButton.icon(
+                onPressed: _liveTesting
+                    ? null
+                    : () async {
+                        setState(() {
+                          _liveTesting = true;
+                          _liveStatus = 'Testing connection…';
+                        });
+                        final result = await testLiveConnection(
+                          _liveSettings,
+                        );
+                        if (mounted) {
+                          setState(() {
+                            _liveTesting = false;
+                            _liveStatus = result;
+                          });
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text(result)),
+                          );
+                        }
+                      },
+                icon: _liveTesting
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.wifi_tethering_rounded, size: 18),
+                label: const Text('Test live connection'),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'If the key or model is missing, live voice honestly reports "not configured" — it never fakes a connection.',
+                style: TextStyle(fontSize: 12),
+              ),
+            ],
+          ),
+
+          // 1f. Live-to-Text Relay (Phase 2).
+          _buildSettingsCard(
+            icon: Icons.swap_horiz_rounded,
+            title: 'Live-to-Text Relay',
+            subtitle: 'The live model decides; the assistant executes',
+            isDark: isDark,
+            children: [
+              SwitchListTile(
+                title: const Text('Relay mode'),
+                subtitle: const Text(
+                  'OFF by default. When ON, your live speech goes to the connected live model, that model decides and speaks, its speech is played back live, and its text/actions are executed by the assistant. When OFF, the assistant works normally.',
+                ),
+                value: _liveSettings.relayMode,
+                onChanged: (val) {
+                  setState(() => _liveSettings.relayMode = val);
+                  _autoSave();
+                },
+                contentPadding: EdgeInsets.zero,
+              ),
+            ],
+          ),
+
+          // 1g. System Prompt (Phase 2) — editable, injected everywhere.
+          _buildSettingsCard(
+            icon: Icons.terminal_rounded,
+            title: 'System Prompt',
+            subtitle: 'Sent to the text LLM and to every live model',
+            isDark: isDark,
+            children: [
+              SwitchListTile(
+                title: const Text('Use my custom system prompt'),
+                subtitle: const Text(
+                  'OFF = the built-in Rakib Assistant prompt. ON = the text below is used instead.',
+                ),
+                value: _liveSettings.useCustomSystemPrompt,
+                onChanged: (val) {
+                  setState(() => _liveSettings.useCustomSystemPrompt = val);
+                  _autoSave();
+                },
+                contentPadding: EdgeInsets.zero,
+              ),
+              TextField(
+                controller: _systemPromptController,
+                maxLines: 8,
+                decoration: _buildInputDecoration(
+                  labelText: 'Custom system prompt',
+                  hintText: 'You are Rakib Assistant…',
+                  prefixIcon: const Icon(Icons.edit_note_rounded, size: 18),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  TextButton.icon(
+                    onPressed: () {
+                      setState(() {
+                        _systemPromptController.text =
+                            LiveSettings.defaultSystemPrompt;
+                        _liveSettings.useCustomSystemPrompt = true;
+                      });
+                      _autoSave();
+                    },
+                    icon: const Icon(Icons.restart_alt_rounded, size: 18),
+                    label: const Text('Reset to default prompt'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+
+          // 1h. Browser (Phase 2).
+          _buildSettingsCard(
+            icon: Icons.public_rounded,
+            title: 'Browser',
+            subtitle: 'In-app background browser the agent can drive',
+            isDark: isDark,
+            children: [
+              const Text(
+                'Tabs and logins persist across restarts — the browser keeps its own cookies and storage, and tab state is saved after every change. The home preview card appears only while the agent is working in the browser, and you can take over at any time.',
+                style: TextStyle(fontSize: 13),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  FilledButton.icon(
+                    onPressed: () async {
+                      await BrowserService.instance.load();
+                      if (mounted) {
+                        await Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const BrowserScreen(),
+                          ),
+                        );
+                      }
+                    },
+                    icon: const Icon(Icons.open_in_browser_rounded, size: 18),
+                    label: const Text('Open browser'),
+                  ),
+                  const SizedBox(width: 8),
+                  TextButton.icon(
+                    onPressed: () async {
+                      final service = BrowserService.instance;
+                      await service.load();
+                      service.tabs.clear();
+                      await service.newTab();
+                      await service.setAgentActive(false);
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Browser tabs reset to Google.'),
+                          ),
+                        );
+                      }
+                    },
+                    icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                    label: const Text('Reset tabs'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+
+          _buildSectionHeader('AI Engine'),
           // 2. AI Engine Config Card
           _buildSettingsCard(
             icon: Icons.psychology_outlined,
@@ -1345,6 +1807,7 @@ class _SettingsScreenState extends State<SettingsScreen>
             ],
           ),
 
+          _buildSectionHeader('Telegram'),
           // 5. Telegram Remote Access Card
           _buildSettingsCard(
             icon: Icons.send_and_archive_outlined,
@@ -1417,6 +1880,7 @@ class _SettingsScreenState extends State<SettingsScreen>
             ],
           ),
 
+          _buildSectionHeader('Permissions'),
           // 6. Accessibility Screen Control Card
           _buildSettingsCard(
             icon: Icons.visibility_outlined,
@@ -1485,6 +1949,7 @@ class _SettingsScreenState extends State<SettingsScreen>
             ],
           ),
 
+          _buildSectionHeader('About'),
           // 9. About / Links Card
           _buildSettingsCard(
             icon: Icons.info_outline_rounded,
@@ -1524,8 +1989,8 @@ class _SettingsScreenState extends State<SettingsScreen>
               ),
               const ListTile(
                 contentPadding: EdgeInsets.zero,
-                title: Text('Version 1.1.0'),
-                subtitle: Text('Rakib Assistant — Phase 1'),
+                title: Text('Version 2.0.0'),
+                subtitle: Text('Rakib Assistant — Phase 2 (live voice, browser, relay mode)'),
                 leading: Icon(Icons.info_rounded),
               ),
             ],
