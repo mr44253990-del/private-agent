@@ -115,7 +115,7 @@ class MainActivity : FlutterActivity() {
                                 try {
                                     val rm = context.getSystemService(Context.ROLE_SERVICE) as RoleManager
                                     held = rm.isRoleHeld(RoleManager.ROLE_ASSISTANT)
-                                } catch (_) {}
+                                } catch (_: Exception) {}
                             }
                             result.success(held)
                         }
@@ -144,7 +144,7 @@ class MainActivity : FlutterActivity() {
                             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             try {
                                 context.startActivity(intent)
-                            } catch (_) {
+                            } catch (_: Exception) {
                                 val fallback = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}"))
                                 fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                 context.startActivity(fallback)
