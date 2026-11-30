@@ -275,9 +275,68 @@ auto-retry on 404. Phase 1–3 tests still run unchanged.
   `test/phase4_home_test.dart` — greeting-word boundaries, neon
   robot/face/swash/orbit/starfield widget builds, notification
   channel ids + ongoing ids.
-- Home redesign + notifications round (new commits, after the
-  first green release): _TBD — CI run + release run + RunCloud
-  re-test with the new home screenshot, filled in after the run._
+- Home redesign + notifications round (commits `f243c2b`,
+  `15edeff`, `00e5a54`, `a24fba7`, `dad8d1b`, `ba27b98`, `cb861d0`,
+  `52b6ff9`):
+  - Run **46381067166** (`f243c2b`): **failed** at Analyze — 4
+    errors: `activeModel` is nullable `String?` passed to a
+    non-nullable parameter (4 sites), a dead `isDark ? ... : ...`
+    ternary (home is always dark now), an unnecessary `!` in
+    `NeonRobotPainter`. Fixed by `15edeff`.
+  - Run **46381239799** (`15edeff`): Analyze ✓, **tests ✗** — 76
+    passed, 3 failed, all in `test/phase4_home_test.dart`: the
+    `Future.delayed` blink timer in `NeonRobot` /
+    `NeonRobotFace` left a pending fake timer
+    (`!timersPending`). Fixed by `00e5a54` + `a24fba7`:
+    timer-free blink — a 4.2 s repeating `_blinkCycle`
+    controller + pure `blinkAmountFor()` (unit-tested); the
+    first attempt missed the `NeonRobotPainter` constructor,
+    which still declared `blink` (fixed by `a24fba7`).
+  - Run **46381890046** (`a24fba7`): **green** in 9m14s.
+  - Polish commits `dad8d1b` (compact stage 262 / robot 162,
+    light status-bar icons, bigger waving hand, brighter stars),
+    `ba27b98` (stage 246 / robot 152, greeting 24/25), `cb861d0`
+    (suggestion pills 2 lines max at 12 px), `52b6ff9` (YouTube
+    pill flex 3 vs 2): CI green — runs **46384053232**
+    (10m41s), **46386009631** (9m52s), **46387978335** (9m18s).
+    Run **46390046318** (`52b6ff9`) first **failed** at "Build
+    debug APK" with a transient Gradle network error
+    (artifact download from the network failed — no code
+    problem); re-running the failed job went **green** in 8m32s.
+  - Release (workflow `android-release.yml`,
+    `workflow_dispatch`): run **46392077370** **green**
+    (release-arm64 9m24s) — arm64 release APK 61,190,896 B
+    (~58.35 MB), SHA-256
+    `446f1972e8c48f992d0bc5ef7a7c8f62ccad787ea9c6284f33789b96f4dc66af`
+    (matches CI `SHA256SUMS.txt`), **debug-signed**
+    (CN=Android Debug, cert SHA-256
+    `02286050c4825b72505d7e0b0dd9a97ed50f3449f8d4885c3882ed22ccd2e073`;
+    no release keystore secret exists, so it will NOT update
+    over a release-signed install — same as Phase 1–3).
+    Final debug APK (run 46390046318): SHA-256
+    `e4930d4eee64c47cc2a8c682071d3ed3a38c04e77bd1b9355127931cfd370a72`.
+  - RunCloud re-tests (Pixel Android 16, debug dual-ABI APK,
+    no key): 5 sessions total in Phase 4, ~$0.26 spent
+    ($4.41 → $4.153). Rounds: (1) pre-redesign bubble drag +
+    half-hide proven; (2) new neon home — judged against the
+    reference picture: close (dark neon, robot, tiles, greeting,
+    suggestions, bottom bar all present) but the suggestion
+    pills were cut below the fold; (3) after the compact-stage
+    polish — pills half-visible, waving hand + stars + white
+    status icons confirmed, **listening notification confirmed
+    in the shade** ("Rakib Assistant is listening / Hands-free
+    is on — speak any time. Tap to open."); (4) after the fit
+    polish — pills readable but the YouTube pill ellipsised
+    "cats"; (5) final build — **"Open YouTube / and search for
+    cats" fully visible, "Call Mom" fully visible**. Restyled
+    bubble (neon robot face, 56 px) re-verified in round 2:
+    appears at the right edge, drags across and settles
+    half-hidden at the left edge (16 dp sliver + chevron).
+    Zero FATAL in every session. A VM restart mid-session
+    wiped `/tmp` (auth wrapper + npm `runcloud` CLI) — both
+    were recreated from the connector doc/helper and the
+    interrupted session survived; auth helper now lives in
+    `/tmp/runcloud-auth.sh` again (recreate after a restart).
 - CI (debug workflow, `android-apk.yml`, branch added for v4):
   - Run **46375217370** (first push of `6c271d2`): **failed** at
     Analyze — one warning, an unused `dart:typed_data` import in
