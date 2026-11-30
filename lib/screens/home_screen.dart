@@ -2802,12 +2802,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     ],
                   ),
                   const SizedBox(height: 12),
-                  // The picture's three pills in one row.
+                  // The picture's three pills in one row. The YouTube
+                  // pill gets double flex: its label ("Open YouTube and
+                  // search for cats") needs ~128dp of text width to fit
+                  // on two lines; at equal flex it wrapped to 5 lines
+                  // and truncated (RunCloud rounds 1-2).
                   Row(
                     children: [
                       for (int i = 0; i < 3 && i < suggestions.length; i++) ...[
                         if (i > 0) const SizedBox(width: 8),
                         Expanded(
+                          flex: i == 0 ? 2 : 1,
                           child: _suggestionPill(
                             icon: suggestions[i].icon,
                             iconColor: suggestions[i].color,
@@ -2926,8 +2931,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 // YouTube and search for cats" label wraps to 4 lines
                 // in a ~121dp pill ("Open" / "YouTube" / "and search
                 // for" / "cats") — maxLines 3 still cut it to
-                // "and sear…". 4 lines shows it in full.
-                maxLines: 4,
+                // "and sear…". The first-row YouTube pill now gets
+                // double flex (~128dp of text width) so the label fits
+                // on two lines; 3 lines covers the other pills.
+                maxLines: 3,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   fontSize: 11,
